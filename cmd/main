@@ -59,7 +59,9 @@ start_process() {
         return 1
     fi
 
-    log_msg "Starting ${APP_NAME} on port ${PORT} (db=${DB_FILE})..."
+    chmod 0755 "${APP_DIR}" 2>/dev/null || true
+    rm -f "${SOCKET_FILE}" 2>/dev/null || true
+    log_msg "Starting ${APP_NAME} on port ${PORT} (db=${DB_FILE}, sock=${SOCKET_FILE})..."
     export SCHEDULE_DB_PATH="${DB_FILE}"
     export PORT="${PORT}"
 
@@ -67,13 +69,19 @@ start_process() {
     local pid=$!
     echo "${pid}" > "${PID_FILE}"
 
-    for _ in 1 2 3 4 5; do
-        sleep 0.5
-        if check_process "${pid}"; then
-            log_msg "Started successfully (PID ${pid})"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.3
+        if check_process "${pid}" && [ -S "${SOCKET_FILE}" ]; then
+            chmod 0666 "${SOCKET_FILE}" 2>/dev/null || true
+            log_msg "Started successfully (PID ${pid}, socket ready)"
             return 0
         fi
     done
+
+    if check_process "${pid}"; then
+        log_msg "Started (PID ${pid}) without socket"
+        return 0
+    fi
 
     report_err "服务启动失败，请查看日志 ${LOG_FILE}"
     rm -f "${PID_FILE}" 2>/dev/null || true

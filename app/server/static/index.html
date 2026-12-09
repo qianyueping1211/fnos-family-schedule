@@ -194,6 +194,23 @@
           </div>
 
           <div class="card">
+            <h3>版本与一键更新</h3>
+            <p class="hint-text">支持直接从 GitHub Release 检查并一键升级（优先走飞牛应用中心通道，自动备份本地数据）。</p>
+            <div class="form-group">
+              <div>当前版本：<strong id="updateCurrentVer">检测中...</strong></div>
+              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-weight:500;">
+                <input type="checkbox" id="chkIncludePrerelease" checked style="width:auto;" />
+                包含测试版（prerelease）
+              </label>
+            </div>
+            <div id="updateInfoBox" class="hint-text" style="margin-top:10px;"></div>
+            <div class="backup-actions">
+              <button class="btn btn-secondary" id="btnCheckUpdate">检查更新</button>
+              <button class="btn btn-primary hidden" id="btnApplyUpdate">立即一键更新</button>
+            </div>
+          </div>
+
+          <div class="card">
             <h3>数据备份与恢复</h3>
             <p class="hint-text">所有数据持久化保存在飞牛本地 SQLite 数据库中，支持导出 JSON 备份或导入恢复。</p>
             <div class="backup-actions">

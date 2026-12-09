@@ -120,6 +120,7 @@ jobs:
 
           sed -i "s/^version[[:space:]]*=.*/version               = ${MANIFEST_VERSION}/" "$stage/manifest"
           sed -i '/^checksum/d' "$stage/manifest"
+          printf '%s\n' "${MANIFEST_VERSION}" > "$stage/app/server/version.txt"
           chmod 755 "$stage"/cmd/*
 
           ( umask 077

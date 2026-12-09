@@ -239,6 +239,15 @@ class TestHTTPServerAPI(unittest.TestCase):
         self.assertEqual(st_gw, 200)
         self.assertTrue(data_gw["ok"])
 
+    def test_unix_socket_empty_client_address_string(self):
+        from app import ScheduleRequestHandler
+
+        dummy = object.__new__(ScheduleRequestHandler)
+        dummy.client_address = ""
+        self.assertEqual(dummy.address_string(), "unix-gateway")
+        dummy.client_address = ("127.0.0.1", 55555)
+        self.assertEqual(dummy.address_string(), "127.0.0.1")
+
     def test_course_api_conflict_409(self):
         st, _ = self._req(
             "/api/courses",

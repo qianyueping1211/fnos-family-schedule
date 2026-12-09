@@ -21,10 +21,10 @@ from typing import Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from db import ScheduleDB
+from updater import UpdateManager, get_installed_version
 
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "0.1.6"
 GATEWAY_PREFIX = "/app/family-schedule"
 
 
@@ -32,24 +32,32 @@ class ScheduleHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, server_address: Tuple[str, int], handler_cls, db: ScheduleDB):
+    def __init__(self, server_address: Tuple[str, int], handler_cls, db: ScheduleDB, updater: Optional[UpdateManager] = None):
         super().__init__(server_address, handler_cls)
         self.db = db
+        self.updater = updater or UpdateManager()
 
 
 if hasattr(socketserver, "UnixStreamServer"):
     class ScheduleUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         daemon_threads = True
 
-        def __init__(self, socket_path: str, handler_cls, db: ScheduleDB):
+        def __init__(self, socket_path: str, handler_cls, db: ScheduleDB, updater: Optional[UpdateManager] = None):
             super().__init__(socket_path, handler_cls)
             self.db = db
+            self.updater = updater or UpdateManager()
 else:
     ScheduleUnixHTTPServer = None  # type: ignore[assignment]
 
 
 class ScheduleRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def address_string(self) -> str:
+        # UnixStreamServer passes client_address = "" instead of (host, port)
+        if isinstance(self.client_address, tuple) and self.client_address:
+            return str(self.client_address[0])
+        return "unix-gateway"
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write(f"[{self.log_date_time_string()}] {self.address_string()} - {format % args}\n")
@@ -133,7 +141,22 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
 
             # Health check
             if path == "/api/health" and method == "GET":
-                self._send_json(HTTPStatus.OK, {"ok": True, "version": APP_VERSION})
+                self._send_json(HTTPStatus.OK, {"ok": True, "version": get_installed_version()})
+                return
+
+            # In-app one-click update
+            updater: UpdateManager = self.server.updater  # type: ignore[attr-defined]
+            if path == "/api/update/check" and method == "GET":
+                inc_pre = qs.get("prerelease", ["1"])[0] not in ("0", "false", "False")
+                self._send_json(HTTPStatus.OK, updater.check_update(include_prerelease=inc_pre))
+                return
+            if path == "/api/update/status" and method == "GET":
+                self._send_json(HTTPStatus.OK, updater.get_status())
+                return
+            if path == "/api/update/apply" and method == "POST":
+                data = self._read_json_body()
+                inc_pre = bool(data.get("include_prerelease", True))
+                self._send_json(HTTPStatus.OK, updater.start_update(include_prerelease=inc_pre))
                 return
 
             # Settings
@@ -338,7 +361,8 @@ def main() -> None:
     args = parser.parse_args()
 
     db = ScheduleDB(args.db)
-    server = ScheduleHTTPServer((args.host, args.port), ScheduleRequestHandler, db)
+    updater = UpdateManager(var_dir=os.path.dirname(os.path.abspath(args.db)))
+    server = ScheduleHTTPServer((args.host, args.port), ScheduleRequestHandler, db, updater)
     unix_server = None
     unix_thread = None
 
@@ -347,7 +371,7 @@ def main() -> None:
             os.makedirs(os.path.dirname(os.path.abspath(args.unix_socket)), exist_ok=True)
             if os.path.exists(args.unix_socket):
                 os.unlink(args.unix_socket)
-            unix_server = ScheduleUnixHTTPServer(args.unix_socket, ScheduleRequestHandler, db)
+            unix_server = ScheduleUnixHTTPServer(args.unix_socket, ScheduleRequestHandler, db, updater)
             os.chmod(args.unix_socket, 0o666)
             unix_thread = threading.Thread(target=unix_server.serve_forever, daemon=True)
             unix_thread.start()
@@ -364,7 +388,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
 
-    sys.stderr.write(f"Family Schedule server v{APP_VERSION} listening on http://{args.host}:{args.port} (db: {args.db})\n")
+    sys.stderr.write(f"Family Schedule server v{get_installed_version()} listening on http://{args.host}:{args.port} (db: {args.db})\n")
     try:
         server.serve_forever()
     finally:

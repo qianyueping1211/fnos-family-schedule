@@ -164,13 +164,16 @@
   }
 
   async function loadSettingsView() {
-    const [settingsRes, subjRes] = await Promise.all([
+    const [settingsRes, subjRes, healthRes] = await Promise.all([
       api("/api/settings"),
-      api("/api/subjects")
+      api("/api/subjects"),
+      api("/api/health")
     ]);
     state.settings = settingsRes;
     state.subjects = subjRes.subjects;
     state.editingCyclePattern = [...(settingsRes.cycle_pattern || [])];
+    const verEl = document.getElementById("updateCurrentVer");
+    if (verEl && healthRes?.version) verEl.textContent = `v${healthRes.version}`;
     renderSettingsView();
   }
 
@@ -1073,6 +1076,74 @@
       document.getElementById("newSubjectName").value = "";
       showToast(`已添加科目「${name}」`, "success");
       await loadSettingsView();
+    });
+
+    // Check & apply one-click update
+    let updatePollTimer = null;
+    async function pollUpdateStatus(prevVer) {
+      const box = document.getElementById("updateInfoBox");
+      const applyBtn = document.getElementById("btnApplyUpdate");
+      try {
+        const st = await api("/api/update/status");
+        if (st.current_version && prevVer && st.current_version !== prevVer) {
+          clearInterval(updatePollTimer);
+          box.innerHTML = `<strong style="color:#15803d">✓ 已成功更新至 v${escapeHtml(st.current_version)}，正在刷新页面...</strong>`;
+          setTimeout(() => window.location.reload(), 1200);
+          return;
+        }
+        box.textContent = st.message || "正在更新...";
+        if (st.status === "failed") {
+          clearInterval(updatePollTimer);
+          applyBtn.disabled = false;
+          showToast(st.message || "更新失败", "error");
+        } else if (st.status === "completed") {
+          clearInterval(updatePollTimer);
+          applyBtn.disabled = false;
+        }
+      } catch {
+        box.textContent = "服务正在重启切换新版本，请稍候...";
+      }
+    }
+
+    document.getElementById("btnCheckUpdate").addEventListener("click", async () => {
+      const box = document.getElementById("updateInfoBox");
+      const applyBtn = document.getElementById("btnApplyUpdate");
+      const incPre = document.getElementById("chkIncludePrerelease").checked ? "1" : "0";
+      box.textContent = "正在检查 GitHub 最新版本...";
+      applyBtn.classList.add("hidden");
+      try {
+        const res = await api(`/api/update/check?prerelease=${incPre}`);
+        document.getElementById("updateCurrentVer").textContent = `v${res.current_version}`;
+        if (res.has_update && res.latest) {
+          box.innerHTML = `发现新版本 <strong>v${escapeHtml(res.latest.version)}</strong>（${escapeHtml(res.latest.tag)}${res.latest.prerelease ? " · 测试版" : ""}）`;
+          applyBtn.classList.remove("hidden");
+          applyBtn.disabled = false;
+        } else {
+          box.textContent = `当前已是最新版本（v${res.current_version}）`;
+        }
+      } catch (err) {
+        box.textContent = `检查更新失败：${err.message}`;
+      }
+    });
+
+    document.getElementById("btnApplyUpdate").addEventListener("click", async () => {
+      const applyBtn = document.getElementById("btnApplyUpdate");
+      const box = document.getElementById("updateInfoBox");
+      const incPre = document.getElementById("chkIncludePrerelease").checked;
+      const prevVer = document.getElementById("updateCurrentVer").textContent.replace(/^v/, "");
+      applyBtn.disabled = true;
+      box.textContent = "正在启动一键更新...";
+      try {
+        await api("/api/update/apply", {
+          method: "POST",
+          body: JSON.stringify({ include_prerelease: incPre })
+        });
+        if (updatePollTimer) clearInterval(updatePollTimer);
+        updatePollTimer = setInterval(() => pollUpdateStatus(prevVer), 2000);
+      } catch (err) {
+        applyBtn.disabled = false;
+        box.textContent = `启动更新失败：${err.message}`;
+      }
     });
 
     // Export / Import
