@@ -59,6 +59,25 @@ def date_to_sunday_weekday(d: date) -> int:
     return (d.weekday() + 1) % 7
 
 
+def _describe_course_label(c: Dict[str, Any]) -> str:
+    """Build a clear human-readable course identifier: 「科目 · 备注」(时间，生效期/长期)."""
+    name = c.get("subject_name") or c.get("subject_id") or ""
+    extra = (c.get("note") or "").strip() or (c.get("location") or "").strip()
+    title = f"「{name} · {extra}」" if extra else f"「{name}」"
+    time_part = f"{c.get('start_time', '')}-{c.get('end_time', '')}"
+    eff_from = c.get("effective_from")
+    eff_until = c.get("effective_until")
+    if eff_from or eff_until:
+        scope = f"{eff_from or '不限'}~{eff_until or '不限'}"
+    elif c.get("type") == "single":
+        scope = "单次排课"
+    elif c.get("type") == "rescheduled":
+        scope = "临时调课"
+    else:
+        scope = "长期有效"
+    return f"{title}({time_part}，{scope})"
+
+
 def parse_rule_weekdays(row: Any) -> List[int]:
     raw = ""
     try:
@@ -418,6 +437,8 @@ class ScheduleDB:
                     "start_min": start_min,
                     "end_min": end_min,
                     "duration_min": int(r["duration_min"]),
+                    "effective_from": r["effective_from"],
+                    "effective_until": r["effective_until"],
                     "location": r["location"],
                     "note": r["note"],
                 }
@@ -474,7 +495,7 @@ class ScheduleDB:
                 conflicts.append(
                     {
                         "kind": "overlap",
-                        "message": f"与「{c['subject_name']}」({c['start_time']}-{c['end_time']}) 时间重叠",
+                        "message": f"与{_describe_course_label(c)}时间重叠",
                         "course": c,
                         "gap_min": 0,
                     }
@@ -485,7 +506,7 @@ class ScheduleDB:
                     conflicts.append(
                         {
                             "kind": "gap",
-                            "message": f"与「{c['subject_name']}」({c['start_time']}-{c['end_time']}) 间隔仅 {gap} 分钟，少于要求的 {min_gap_min} 分钟空档",
+                            "message": f"与{_describe_course_label(c)}间隔仅 {gap} 分钟，少于要求的 {min_gap_min} 分钟空档",
                             "course": c,
                             "gap_min": gap,
                         }
@@ -596,15 +617,14 @@ class ScheduleDB:
                         courses[i]["has_conflict"] = True
                         courses[i - 1]["has_conflict"] = True
                         conflict_messages.append(
-                            f"「{courses[i - 1]['subject_name']}」({courses[i - 1]['start_time']}-{courses[i - 1]['end_time']}) "
-                            f"与「{courses[i]['subject_name']}」({courses[i]['start_time']}-{courses[i]['end_time']}) 时间重叠"
+                            f"{_describe_course_label(courses[i - 1])} 与 {_describe_course_label(courses[i])} 时间重叠"
                         )
                     elif gap < min_gap:
                         has_conflict = True
                         courses[i]["has_conflict"] = True
                         courses[i - 1]["has_conflict"] = True
                         conflict_messages.append(
-                            f"「{courses[i - 1]['subject_name']}」与「{courses[i]['subject_name']}」课间空档仅 {gap} 分钟（需 ≥ {min_gap} 分钟）"
+                            f"{_describe_course_label(courses[i - 1])} 与 {_describe_course_label(courses[i])} 课间空档仅 {gap} 分钟（需 ≥ {min_gap} 分钟）"
                         )
             days.append(
                 {
@@ -865,6 +885,10 @@ class ScheduleDB:
                     "end_time": format_min_to_time(e_min),
                     "start_min": s_min,
                     "end_min": e_min,
+                    "effective_from": r["effective_from"],
+                    "effective_until": r["effective_until"],
+                    "location": r["location"],
+                    "note": r["note"],
                 }
             )
         return self.check_conflict_on_list(start_min, duration_min, existing, min_gap)
