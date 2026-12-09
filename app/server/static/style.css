@@ -845,6 +845,48 @@ select:focus {
   color: var(--text-muted);
 }
 
+.weekday-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weekday-quick-btns {
+  display: flex;
+  gap: 8px;
+}
+
+.weekday-picker {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.wd-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 8px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  font-family: inherit;
+}
+
+.wd-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.wd-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
 .cycle-editor {
   display: flex;
   flex-wrap: wrap;

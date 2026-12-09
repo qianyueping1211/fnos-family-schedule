@@ -729,15 +729,28 @@
     await refreshModalRecommendations();
   }
 
+  function setSelectedWeekdays(wds) {
+    const set = new Set(wds.map(Number));
+    document.querySelectorAll("#weeklyWeekdayPicker .wd-chip").forEach((chip) => {
+      chip.classList.toggle("active", set.has(Number(chip.dataset.wd)));
+    });
+  }
+
+  function getSelectedWeekdays() {
+    return Array.from(document.querySelectorAll("#weeklyWeekdayPicker .wd-chip.active")).map((c) => Number(c.dataset.wd));
+  }
+
   function openWeeklyModal(rule = null) {
     const defDur = state.settings?.default_duration_min ?? 150;
     document.getElementById("weeklyConflictBox").classList.add("hidden");
     populateSubjectSelect("weeklySubject", rule?.subject_id || state.subjects[0]?.id);
+    const quickBtns = document.getElementById("weekdayQuickBtns");
 
     if (rule) {
       document.getElementById("weeklyModalTitle").textContent = "编辑每周固定课";
       document.getElementById("weeklyEditId").value = String(rule.id);
-      document.getElementById("weeklyWeekday").value = String(rule.weekday);
+      quickBtns.classList.add("hidden");
+      setSelectedWeekdays([rule.weekday]);
       document.getElementById("weeklyStart").value = rule.start_time;
       document.getElementById("weeklyDuration").value = String(rule.duration_min);
       document.getElementById("weeklyFrom").value = rule.effective_from || "";
@@ -747,7 +760,8 @@
     } else {
       document.getElementById("weeklyModalTitle").textContent = "添加每周固定课";
       document.getElementById("weeklyEditId").value = "";
-      document.getElementById("weeklyWeekday").value = "6";
+      quickBtns.classList.remove("hidden");
+      setSelectedWeekdays([6]);
       document.getElementById("weeklyStart").value = "09:00";
       document.getElementById("weeklyDuration").value = String(defDur);
       document.getElementById("weeklyFrom").value = "";
@@ -909,12 +923,37 @@
       }
     });
 
+    // Weekday multi-select chips & quick presets
+    document.querySelectorAll("#weeklyWeekdayPicker .wd-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const isEdit = Boolean(document.getElementById("weeklyEditId").value);
+        if (isEdit) {
+          setSelectedWeekdays([Number(chip.dataset.wd)]);
+        } else {
+          chip.classList.toggle("active");
+        }
+      });
+    });
+    document.querySelectorAll("#weekdayQuickBtns button[data-wd-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = btn.dataset.wdPreset;
+        if (preset === "all") setSelectedWeekdays([1, 2, 3, 4, 5, 6, 0]);
+        else if (preset === "workdays") setSelectedWeekdays([1, 2, 3, 4, 5]);
+        else if (preset === "weekend") setSelectedWeekdays([6, 0]);
+        else if (preset === "clear") setSelectedWeekdays([]);
+      });
+    });
+
     // Submit weekly rule
     document.getElementById("weeklyForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const editId = document.getElementById("weeklyEditId").value;
-      const body = {
-        weekday: Number(document.getElementById("weeklyWeekday").value),
+      const weekdays = getSelectedWeekdays();
+      if (!weekdays.length) {
+        showToast("请至少选择一个上课星期", "error");
+        return;
+      }
+      const baseBody = {
         subject_id: document.getElementById("weeklySubject").value,
         start_time: document.getElementById("weeklyStart").value,
         duration_min: Number(document.getElementById("weeklyDuration").value),
@@ -926,11 +965,17 @@
       };
       try {
         if (editId) {
-          await api(`/api/weekly-rules/${editId}`, { method: "PUT", body: JSON.stringify(body) });
+          await api(`/api/weekly-rules/${editId}`, {
+            method: "PUT",
+            body: JSON.stringify({ ...baseBody, weekday: weekdays[0] })
+          });
           showToast("固定课已更新", "success");
         } else {
-          await api("/api/weekly-rules", { method: "POST", body: JSON.stringify(body) });
-          showToast("固定课已添加", "success");
+          const res = await api("/api/weekly-rules", {
+            method: "POST",
+            body: JSON.stringify({ ...baseBody, weekdays })
+          });
+          showToast(`已添加 ${res.count || weekdays.length} 条固定课`, "success");
         }
         document.getElementById("weeklyModal").classList.add("hidden");
         await loadWeeklyRules();

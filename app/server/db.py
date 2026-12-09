@@ -773,9 +773,20 @@ class ScheduleDB:
         return self.check_conflict_on_list(start_min, duration_min, existing, min_gap)
 
     def create_weekly_rule(self, data: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-        weekday = int(data["weekday"])
-        if not (0 <= weekday <= 6):
-            raise ValueError("星期必须在 0-6 之间")
+        raw_weekdays = data.get("weekdays")
+        if raw_weekdays is None:
+            if "weekday" not in data:
+                raise ValueError("请至少选择一个星期")
+            weekdays = [int(data["weekday"])]
+        else:
+            if not isinstance(raw_weekdays, list) or len(raw_weekdays) == 0:
+                raise ValueError("请至少选择一个星期")
+            weekdays = sorted(set(int(w) for w in raw_weekdays))
+
+        for wd in weekdays:
+            if not (0 <= wd <= 6):
+                raise ValueError("星期必须在 0-6 之间")
+
         subject_id = str(data["subject_id"]).strip()
         start_time = str(data["start_time"]).strip()
         start_min = parse_time_to_min(start_time)
@@ -791,30 +802,39 @@ class ScheduleDB:
             parse_date(eff_until)
         active = 1 if data.get("active", True) else 0
 
+        weekday_names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
         if active:
-            conflicts = self._check_weekly_rule_conflicts(weekday, start_min, duration_min, eff_from, eff_until)
-            if conflicts:
-                return None, {"error": "固定课表时间冲突", "conflicts": conflicts}
+            all_conflicts = []
+            for wd in weekdays:
+                conflicts = self._check_weekly_rule_conflicts(wd, start_min, duration_min, eff_from, eff_until)
+                for c in conflicts:
+                    c_copy = dict(c)
+                    c_copy["weekday"] = wd
+                    c_copy["message"] = f"{weekday_names[wd]}：{c['message']}"
+                    all_conflicts.append(c_copy)
+            if all_conflicts:
+                return None, {"error": "固定课表时间冲突", "conflicts": all_conflicts}
 
+        created_ids = []
         with self._connect() as conn:
-            cur = conn.execute(
-                "INSERT INTO weekly_rules (subject_id, weekday, start_time, duration_min, effective_from, effective_until, location, note, active) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    subject_id,
-                    weekday,
-                    format_min_to_time(start_min),
-                    duration_min,
-                    eff_from,
-                    eff_until,
-                    str(data.get("location", "")).strip(),
-                    str(data.get("note", "")).strip(),
-                    active,
-                ),
-            )
-            new_id = cur.lastrowid
-            conn.commit()
-        return {"id": new_id}, None
+            for wd in weekdays:
+                cur = conn.execute(
+                    "INSERT INTO weekly_rules (subject_id, weekday, start_time, duration_min, effective_from, effective_until, location, note, active) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        subject_id,
+                        wd,
+                        format_min_to_time(start_min),
+                        duration_min,
+                        eff_from,
+                        eff_until,
+                        str(data.get("location", "")).strip(),
+                        str(data.get("note", "")).strip(),
+                        active,
+                    ),
+                )
+                created_ids.append(cur.lastrowid)
+        return {"id": created_ids[0], "ids": created_ids, "count": len(created_ids)}, None
 
     def update_weekly_rule(self, rule_id: int, data: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         with self._connect() as conn:

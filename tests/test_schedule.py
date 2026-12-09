@@ -143,6 +143,40 @@ class TestScheduleEngine(unittest.TestCase):
         self.db.cancel_weekly_occurrence(rule_id, "2027-01-16")
         self.assertEqual(len(self.db.get_courses_for_date("2027-01-16")), 0)
 
+    def test_weekly_rule_select_all_and_atomic_conflict(self):
+        # Select all 7 weekdays for a winter camp course (2027-01-20 ~ 2027-01-26)
+        res, conflict = self.db.create_weekly_rule(
+            {
+                "weekdays": [0, 1, 2, 3, 4, 5, 6],
+                "subject_id": "chinese",
+                "start_time": "09:00",
+                "duration_min": 150,
+                "effective_from": "2027-01-20",
+                "effective_until": "2027-01-26",
+            }
+        )
+        self.assertIsNone(conflict)
+        self.assertEqual(res["count"], 7)
+
+        cal = self.db.get_calendar_range("2027-01-20", "2027-01-26")
+        for day in cal["days"]:
+            self.assertEqual(len(day["courses"]), 1, f"Expected 1 course on {day['date']}")
+
+        # Adding another batch that conflicts on one day must fail atomically (no partial inserts)
+        res2, conflict2 = self.db.create_weekly_rule(
+            {
+                "weekdays": [1, 2, 3],
+                "subject_id": "math",
+                "start_time": "11:45",
+                "duration_min": 150,
+                "effective_from": "2027-01-20",
+                "effective_until": "2027-01-26",
+            }
+        )
+        self.assertIsNone(res2)
+        self.assertEqual(len(conflict2["conflicts"]), 3)
+        self.assertEqual(len(self.db.get_weekly_rules()), 7)
+
     def test_export_import_roundtrip(self):
         self.db.set_shift_override("2027-01-05", "rest", "调休")
         self.db.create_course_instance({"date": "2027-01-05", "subject_id": "chinese", "start_time": "09:00"})
