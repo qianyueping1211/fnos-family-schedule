@@ -1,0 +1,6 @@
+cmd/* text eol=lf
+manifest text eol=lf
+custom/*.sh text eol=lf
+custom/REVISION text eol=lf
+custom/BASE_VERSION text eol=lf
+.github/workflows/*.yml text eol=lf

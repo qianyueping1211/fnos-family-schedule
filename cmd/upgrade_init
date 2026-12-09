@@ -1,0 +1,7 @@
+#!/bin/bash
+set -e
+VAR_DIR="${TRIM_PKGVAR:-/tmp/family-schedule}"
+if [ -f "${VAR_DIR}/schedule.db" ]; then
+    cp -f "${VAR_DIR}/schedule.db" "${VAR_DIR}/schedule.db.pre-upgrade.bak"
+fi
+exit 0

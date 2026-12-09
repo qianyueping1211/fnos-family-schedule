@@ -1,0 +1,216 @@
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+SERVER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app", "server"))
+if SERVER_DIR not in sys.path:
+    sys.path.insert(0, SERVER_DIR)
+
+from app import create_server  # noqa: E402
+from db import ScheduleDB  # noqa: E402
+
+
+class TestScheduleEngine(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmpdir.name, "test_schedule.db")
+        self.db = ScheduleDB(self.db_path)
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_default_2027_january_shift_matches_reference(self):
+        """Verify default 6-day cycle matches the reference 2027-01 calendar day-for-day."""
+        cal = self.db.get_calendar_range("2027-01-01", "2027-01-31")
+        by_date = {d["date"]: d["shift"]["name"] for d in cal["days"]}
+
+        expected = {
+            "2027-01-01": "休息",
+            "2027-01-02": "休息",
+            "2027-01-03": "白班",
+            "2027-01-04": "白班",
+            "2027-01-05": "大夜",
+            "2027-01-06": "小夜",
+            "2027-01-07": "休息",
+            "2027-01-08": "休息",
+            "2027-01-09": "白班",
+            "2027-01-10": "白班",
+            "2027-01-11": "大夜",
+            "2027-01-12": "小夜",
+            "2027-01-13": "休息",
+            "2027-01-14": "休息",
+            "2027-01-15": "白班",
+            "2027-01-16": "白班",
+            "2027-01-17": "大夜",
+            "2027-01-18": "小夜",
+            "2027-01-19": "休息",
+            "2027-01-20": "休息",
+            "2027-01-21": "白班",
+            "2027-01-22": "白班",
+            "2027-01-23": "大夜",
+            "2027-01-24": "小夜",
+            "2027-01-25": "休息",
+            "2027-01-26": "休息",
+            "2027-01-27": "白班",
+            "2027-01-28": "白班",
+            "2027-01-29": "大夜",
+            "2027-01-30": "小夜",
+            "2027-01-31": "休息",
+        }
+        for d, name in expected.items():
+            self.assertEqual(by_date[d], name, f"Mismatch on {d}")
+
+    def test_shift_override_and_reset(self):
+        sh = self.db.set_shift_override("2027-01-03", "rest", "临时请假")
+        self.assertEqual(sh["code"], "rest")
+        self.assertTrue(sh["is_override"])
+
+        reset = self.db.clear_shift_override("2027-01-03")
+        self.assertEqual(reset["code"], "day")
+        self.assertFalse(reset["is_override"])
+
+    def test_course_conflict_and_30min_gap_enforcement(self):
+        # 09:00 - 11:30 (150 min) Math
+        created, conflict = self.db.create_course_instance(
+            {"date": "2027-01-09", "subject_id": "math", "start_time": "09:00"}
+        )
+        self.assertIsNone(conflict)
+        self.assertIsNotNone(created)
+
+        # Overlap: 10:00 - 12:30 -> must reject
+        created2, conflict2 = self.db.create_course_instance(
+            {"date": "2027-01-09", "subject_id": "chinese", "start_time": "10:00"}
+        )
+        self.assertIsNone(created2)
+        self.assertEqual(conflict2["conflicts"][0]["kind"], "overlap")
+
+        # Gap too short: 11:45 - 14:15 (gap 15 min < 30 min) -> must reject
+        created3, conflict3 = self.db.create_course_instance(
+            {"date": "2027-01-09", "subject_id": "english", "start_time": "11:45"}
+        )
+        self.assertIsNone(created3)
+        self.assertEqual(conflict3["conflicts"][0]["kind"], "gap")
+        self.assertEqual(conflict3["conflicts"][0]["gap_min"], 15)
+
+        # Exact 30 min gap: 12:00 - 14:30 -> must succeed
+        created4, conflict4 = self.db.create_course_instance(
+            {"date": "2027-01-09", "subject_id": "english", "start_time": "12:00"}
+        )
+        self.assertIsNone(conflict4)
+        self.assertIsNotNone(created4)
+
+        # Verify recommended slots do not violate gap
+        rec = self.db.recommend_slots("2027-01-09", 150)
+        for slot in rec["slots"]:
+            self.assertGreaterEqual(slot["start_min"], 15 * 60)  # >= 15:00 (14:30 + 30min)
+
+    def test_weekly_rule_cancel_and_reschedule(self):
+        # Saturday (weekday=6) 09:00-11:30 Math
+        rule, conflict = self.db.create_weekly_rule(
+            {"weekday": 6, "subject_id": "math", "start_time": "09:00", "duration_min": 150}
+        )
+        self.assertIsNone(conflict)
+        rule_id = rule["id"]
+
+        # 2027-01-09 is Saturday -> should have 1 weekly course
+        courses = self.db.get_courses_for_date("2027-01-09")
+        self.assertEqual(len(courses), 1)
+        self.assertEqual(courses[0]["type"], "weekly")
+
+        # Reschedule 2027-01-09 occurrence to 2027-01-10 14:00
+        res, conflict = self.db.reschedule_weekly_occurrence(
+            rule_id=rule_id,
+            source_date="2027-01-09",
+            target_date="2027-01-10",
+            start_time="14:00",
+        )
+        self.assertIsNone(conflict)
+        self.assertEqual(len(self.db.get_courses_for_date("2027-01-09")), 0)
+        sun_courses = self.db.get_courses_for_date("2027-01-10")
+        self.assertEqual(len(sun_courses), 1)
+        self.assertEqual(sun_courses[0]["type"], "rescheduled")
+        self.assertEqual(sun_courses[0]["start_time"], "14:00")
+
+        # Next Saturday 2027-01-16 still has the weekly course
+        self.assertEqual(len(self.db.get_courses_for_date("2027-01-16")), 1)
+
+        # Cancel 2027-01-16 occurrence
+        self.db.cancel_weekly_occurrence(rule_id, "2027-01-16")
+        self.assertEqual(len(self.db.get_courses_for_date("2027-01-16")), 0)
+
+    def test_export_import_roundtrip(self):
+        self.db.set_shift_override("2027-01-05", "rest", "调休")
+        self.db.create_course_instance({"date": "2027-01-05", "subject_id": "chinese", "start_time": "09:00"})
+        exported = self.db.export_all()
+
+        db2_path = os.path.join(self.tmpdir.name, "restored.db")
+        db2 = ScheduleDB(db2_path)
+        db2.import_all(exported)
+        cal = db2.get_calendar_range("2027-01-05", "2027-01-05")
+        self.assertEqual(cal["days"][0]["shift"]["code"], "rest")
+        self.assertEqual(len(cal["days"][0]["courses"]), 1)
+
+
+class TestHTTPServerAPI(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmpdir.name, "http_test.db")
+        self.server = create_server("127.0.0.1", 0, self.db_path)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmpdir.cleanup()
+
+    def _req(self, path, method="GET", body=None):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        req = Request(url, data=data, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=5) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, json.loads(raw) if resp.headers.get_content_type() == "application/json" else raw
+        except HTTPError as e:
+            raw = e.read().decode("utf-8")
+            return e.code, json.loads(raw)
+
+    def test_health_and_static_assets_no_login(self):
+        status, data = self._req("/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+
+        for asset in ("/", "/style.css", "/app.js", "/lunar.js"):
+            st, text = self._req(asset)
+            self.assertEqual(st, 200, f"Asset {asset} failed")
+            self.assertTrue(len(text) > 100)
+
+    def test_course_api_conflict_409(self):
+        st, _ = self._req(
+            "/api/courses",
+            method="POST",
+            body={"date": "2027-01-10", "subject_id": "chinese", "start_time": "09:00"},
+        )
+        self.assertEqual(st, 201)
+
+        # Conflict due to 20 min gap (< 30 min)
+        st2, body2 = self._req(
+            "/api/courses",
+            method="POST",
+            body={"date": "2027-01-10", "subject_id": "math", "start_time": "11:50"},
+        )
+        self.assertEqual(st2, 409)
+        self.assertIn("conflicts", body2)
+        self.assertIn("recommendations", body2)
+
+
+if __name__ == "__main__":
+    unittest.main()

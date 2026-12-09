@@ -1,0 +1,193 @@
+name: release-fpk
+
+on:
+  push:
+    branches: [custom/main]
+    paths: [custom/REVISION]
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: "Release type"
+        required: true
+        default: "prerelease"
+        type: choice
+        options:
+          - prerelease
+          - latest
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute version and tag
+        id: ver
+        run: |
+          set -euo pipefail
+          base="$(tr -d '[:space:]' < custom/BASE_VERSION)"
+          rev="$(tr -d '[:space:]' < custom/REVISION)"
+          [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid BASE_VERSION: $base"; exit 1; }
+          [[ "$rev" =~ ^[0-9]+$ ]] || { echo "::error::Invalid REVISION: $rev"; exit 1; }
+          IFS='.' read -r major minor patch <<< "$base"
+          manifest_ver="${major}.${minor}.$(( patch * 1000 + rev ))"
+          tag="v${base}-custom.${rev}"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+          echo "rev=${rev}" >> "$GITHUB_OUTPUT"
+          echo "manifest_version=${manifest_ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Computed tag=${tag}, manifest_version=${manifest_ver}"
+
+      - name: Check if release already exists
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release ${{ steps.ver.outputs.tag }} already exists, skipping."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check signing secrets
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          FNPACK_SIGNING_KEY: ${{ secrets.FNPACK_SIGNING_KEY }}
+          FNPACK_SIGNING_CERT: ${{ secrets.FNPACK_SIGNING_CERT }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+          ( umask 077
+            printf '%s\n' "${FNPACK_SIGNING_KEY:-}"  | tr -d '\r' | sed 's/[[:space:]]*$//' | grep -v '^$' > "$d/k" || true
+            printf '%s\n' "${FNPACK_SIGNING_CERT:-}" | tr -d '\r' | sed 's/[[:space:]]*$//' | grep -v '^$' > "$d/c" || true )
+          [ -s "$d/k" ] || fail "未配置 FNPACK_SIGNING_KEY"
+          [ -s "$d/c" ] || fail "未配置 FNPACK_SIGNING_CERT"
+          [ "$(head -n1 "$d/k")" = "-----BEGIN PRIVATE KEY-----" ] || fail "FNPACK_SIGNING_KEY 第一行必须是 -----BEGIN PRIVATE KEY-----"
+          [ "$(tail -n1 "$d/k")" = "-----END PRIVATE KEY-----" ]   || fail "FNPACK_SIGNING_KEY 最后一行必须是 -----END PRIVATE KEY-----"
+          [ "$(head -n1 "$d/c")" = "-----BEGIN CERTIFICATE-----" ] || fail "FNPACK_SIGNING_CERT 第一行必须是 -----BEGIN CERTIFICATE-----"
+          [ "$(tail -n1 "$d/c")" = "-----END CERTIFICATE-----" ]   || fail "FNPACK_SIGNING_CERT 最后一行必须是 -----END CERTIFICATE-----"
+          [ "$(grep -c -- '-----BEGIN' "$d/k")" = 1 ] || fail "FNPACK_SIGNING_KEY 只能包含一段私钥"
+          [ "$(grep -c -- '-----BEGIN' "$d/c")" = 1 ] || fail "FNPACK_SIGNING_CERT 只能包含一张证书"
+          openssl pkey -in "$d/k" -noout 2>/dev/null || fail "FNPACK_SIGNING_KEY 内容损坏，无法解析"
+          openssl x509 -in "$d/c" -noout 2>/dev/null || fail "FNPACK_SIGNING_CERT 内容损坏，无法解析"
+          openssl x509 -in "$d/c" -noout -checkend 0 >/dev/null || fail "证书已过期，请在开发者中心重新签发"
+          openssl x509 -in "$d/c" -noout -issuer | grep -q "fnOS App Center CA" || fail "证书不是飞牛开发者中心签发的"
+          [ "$(openssl pkey -in "$d/k" -pubout)" = "$(openssl x509 -in "$d/c" -noout -pubkey)" ] || fail "私钥与证书不配对"
+          echo "签名配置校验通过（有效期至 $(openssl x509 -in "$d/c" -noout -enddate | cut -d= -f2)）"
+
+      - name: Run test gate
+        if: steps.exists.outputs.skip != 'true'
+        run: bash custom/run_tests.sh
+
+      - name: Prepare fnpack tool
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          if [ -f tools/fnpack ] && [ -f tools/fnpack.sha256 ]; then
+            sha256sum -c tools/fnpack.sha256
+            chmod +x tools/fnpack
+            echo "FNPACK_BIN=$PWD/tools/fnpack" >> "$GITHUB_ENV"
+          else
+            mkdir -p /tmp/fnpack-bin
+            curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-1.2.1-linux-amd64" -o /tmp/fnpack-bin/fnpack
+            chmod +x /tmp/fnpack-bin/fnpack
+            echo "FNPACK_BIN=/tmp/fnpack-bin/fnpack" >> "$GITHUB_ENV"
+          fi
+
+      - name: Stage package and build signed fpk
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          FNPACK_SIGNING_KEY: ${{ secrets.FNPACK_SIGNING_KEY }}
+          FNPACK_SIGNING_CERT: ${{ secrets.FNPACK_SIGNING_CERT }}
+          MANIFEST_VERSION: ${{ steps.ver.outputs.manifest_version }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          keydir="$(mktemp -d)"
+          trap 'rm -rf "$stage" "$keydir"' EXIT
+
+          cp -a manifest ICON.PNG ICON_256.PNG app cmd config "$stage/"
+          find "$stage/app" -name '__pycache__' -exec rm -rf {} +
+          find "$stage/app" -name '*.db' -delete
+
+          sed -i "s/^version[[:space:]]*=.*/version               = ${MANIFEST_VERSION}/" "$stage/manifest"
+          sed -i '/^checksum/d' "$stage/manifest"
+          chmod 755 "$stage"/cmd/*
+
+          ( umask 077
+            printf '%s\n' "$FNPACK_SIGNING_KEY"  | tr -d '\r' > "$keydir/developer.key"
+            printf '%s\n' "$FNPACK_SIGNING_CERT" | tr -d '\r' > "$keydir/developer.crt" )
+
+          mkdir -p dist
+          ( cd dist && "$FNPACK_BIN" build -d "$stage" --key "$keydir/developer.key" --cert "$keydir/developer.crt" )
+          ls -la dist
+
+      - name: Verify signed fpk artifact
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          MANIFEST_VERSION: ${{ steps.ver.outputs.manifest_version }}
+        run: |
+          set -euo pipefail
+          fpk="$(find dist -maxdepth 1 -name '*.fpk' | head -n1)"
+          [ -n "$fpk" ] || { echo "::error::未生成 .fpk 文件"; exit 1; }
+
+          tar tzf "$fpk" | grep -q '^META-INF/checksums.json$' || { echo "::error::缺少 META-INF/checksums.json"; exit 1; }
+          tar tzf "$fpk" | grep -q '^META-INF/developer.crt$'  || { echo "::error::缺少 META-INF/developer.crt"; exit 1; }
+          tar tzf "$fpk" | grep -q '^META-INF/signature.json$' || { echo "::error::缺少 META-INF/signature.json"; exit 1; }
+          tar tzvf "$fpk" | grep 'cmd/main' | grep -q '^-rwx'  || { echo "::error::cmd/main 缺少可执行权限"; exit 1; }
+
+          verify_dir="$(mktemp -d)"; trap 'rm -rf "$verify_dir"' EXIT
+          tar xzf "$fpk" -C "$verify_dir"
+          tar tzf "$verify_dir/app.tgz" >/dev/null
+          actual_ver="$(grep '^version' "$verify_dir/manifest" | awk -F'=' '{print $2}' | tr -d '[:space:]')"
+          [ "$actual_ver" = "$MANIFEST_VERSION" ] || { echo "::error::manifest 版本不匹配: $actual_ver != $MANIFEST_VERSION"; exit 1; }
+
+          sha256sum "$fpk" > "${fpk}.sha256"
+          echo "FPK=${fpk}" >> "$GITHUB_ENV"
+
+      - name: Generate release notes
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          prev_tag="$(git tag --list 'v*-custom.*' --sort=-v:refname | head -n1 || true)"
+          {
+            echo "## 家庭排班排课 ${{ steps.ver.outputs.tag }}"
+            echo ""
+            echo "- manifest 版本：\`${{ steps.ver.outputs.manifest_version }}\`（支持飞牛应用中心平滑升级，保留 \`\${TRIM_PKGVAR}/schedule.db\`）"
+            echo ""
+            echo "### 变更记录"
+            if [ -n "$prev_tag" ]; then
+              git log "${prev_tag}..HEAD" --pretty=format:"- %s (%h)" -- ':!custom/REVISION' || true
+            else
+              git log -n 10 --pretty=format:"- %s (%h)" -- ':!custom/REVISION' || true
+            fi
+          } > release_notes.md
+
+      - name: Create GitHub Release
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.release_type }}" = "latest" ]; then
+            gh release create "$TAG" "$FPK" "${FPK}.sha256" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file release_notes.md \
+              --latest
+          else
+            gh release create "$TAG" "$FPK" "${FPK}.sha256" \
+              --target "$GITHUB_SHA" \
+              --title "${TAG}（测试版）" \
+              --notes-file release_notes.md \
+              --prerelease --latest=false
+          fi

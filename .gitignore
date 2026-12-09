@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.db
+*.db-journal
+*.db.pre-upgrade.bak
+*.log
+*.pid
+*.fpk
+*.fpk.sha256
+dist/
+.DS_Store

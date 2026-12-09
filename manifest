@@ -1,0 +1,11 @@
+appname               = family-schedule
+version               = 0.1.1
+display_name          = 家庭排班排课
+desc                  = 家庭妈妈轮班排班与娃的语数英排课助手（默认2.5小时课时与30分钟课间空档，无需登录，本地SQLite持久化）
+platform              = all
+source                = thirdparty
+maintainer            = family-schedule
+desktop_uidir         = ui
+desktop_appname       = family-schedule
+service_port          = 18320
+checkport             = false
