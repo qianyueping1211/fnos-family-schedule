@@ -530,38 +530,61 @@
       ? `<div class="conflict-banner weekly-summary-banner"><strong>⚠ 课程冲突提醒：</strong>当前有 ${conflictRulesCount} 条启用中的周期课存在时间重叠或课间空档不足，请核对下方标红卡片。</div>`
       : "";
 
-    container.innerHTML =
-      summaryBanner +
-      state.weeklyRules
-        .map((r) => {
-          const range =
-            r.effective_from || r.effective_until
-              ? `生效期：${r.effective_from || "不限"} ~ ${r.effective_until || "不限"}`
-              : "长期有效";
-          const meta = [r.location, r.note].filter(Boolean).join(" · ");
-          const conflictHtml =
-            r.has_conflict && r.conflict_messages?.length
-              ? `<div class="rule-conflict-note">${r.conflict_messages.map((m) => `<div>⚠ ${escapeHtml(m)}</div>`).join("")}</div>`
-              : "";
-          return `
-            <div class="rule-card ${r.active ? "" : "inactive"} ${r.has_conflict ? "has-conflict" : ""}" style="border-left-color:${r.color}">
-              <div class="course-card-top">
-                <div class="course-card-title" style="color:${r.color}">
-                  <span>${escapeHtml(formatWeekdaysLabel(r.weekdays || [r.weekday]))} · ${escapeHtml(r.subject_name)}</span>
-                </div>
-                <span class="badge-muted">${r.has_conflict ? "⚠ 冲突" : r.active ? "启用中" : "已停用"}</span>
-              </div>
-              <div class="course-card-time">${r.start_time} - ${r.end_time}（${r.duration_min} 分钟）</div>
-              <div class="course-card-meta">${escapeHtml(range)}${meta ? " · " + escapeHtml(meta) : ""}</div>
-              ${conflictHtml}
-              <div class="course-card-actions">
-                <button class="btn btn-ghost btn-xs" data-rule-action="edit" data-id="${r.id}">编辑</button>
-                <button class="btn btn-ghost btn-xs" data-rule-action="toggle" data-id="${r.id}">${r.active ? "停用" : "启用"}</button>
-                <button class="btn btn-danger-ghost btn-xs" data-rule-action="delete" data-id="${r.id}">删除</button>
-              </div>
-            </div>`;
-        })
-        .join("");
+    const renderCard = (r) => {
+      const range =
+        r.effective_from || r.effective_until
+          ? `生效期：${r.effective_from || "不限"} ~ ${r.effective_until || "不限"}`
+          : "长期有效";
+      const meta = [r.location, r.note].filter(Boolean).join(" · ");
+      const conflictHtml =
+        r.has_conflict && r.conflict_messages?.length
+          ? `<div class="rule-conflict-note">${r.conflict_messages.map((m) => `<div>⚠ ${escapeHtml(m)}</div>`).join("")}</div>`
+          : "";
+      return `
+        <div class="rule-card ${r.active ? "" : "inactive"} ${r.has_conflict ? "has-conflict" : ""}" style="border-left-color:${r.color}">
+          <div class="course-card-top">
+            <div class="course-card-title" style="color:${r.color}">
+              <span>${escapeHtml(formatWeekdaysLabel(r.weekdays || [r.weekday]))} · ${escapeHtml(r.subject_name)}</span>
+            </div>
+            <span class="badge-muted">${r.has_conflict ? "⚠ 冲突" : r.active ? "启用中" : "已停用"}</span>
+          </div>
+          <div class="course-card-time">${r.start_time} - ${r.end_time}（${r.duration_min} 分钟）</div>
+          <div class="course-card-meta">${escapeHtml(range)}${meta ? " · " + escapeHtml(meta) : ""}</div>
+          ${conflictHtml}
+          <div class="course-card-actions">
+            <button class="btn btn-ghost btn-xs" data-rule-action="edit" data-id="${r.id}">编辑</button>
+            <button class="btn btn-ghost btn-xs" data-rule-action="toggle" data-id="${r.id}">${r.active ? "停用" : "启用"}</button>
+            <button class="btn btn-danger-ghost btn-xs" data-rule-action="delete" data-id="${r.id}">删除</button>
+          </div>
+        </div>`;
+    };
+
+    const longTermRules = state.weeklyRules
+      .filter((r) => !r.effective_from && !r.effective_until)
+      .sort((a, b) => (a.weekday === 0 ? 7 : a.weekday) - (b.weekday === 0 ? 7 : b.weekday) || a.start_time.localeCompare(b.start_time));
+    const datedRules = state.weeklyRules
+      .filter((r) => r.effective_from || r.effective_until)
+      .sort((a, b) => (a.effective_from || "").localeCompare(b.effective_from || "") || a.start_time.localeCompare(b.start_time));
+
+    const sections = [];
+    if (longTermRules.length) {
+      sections.push(`
+        <div class="weekly-group">
+          <h3 class="weekly-group-title">长期有效（${longTermRules.length}）</h3>
+          <div class="weekly-group-grid">${longTermRules.map(renderCard).join("")}</div>
+        </div>
+      `);
+    }
+    if (datedRules.length) {
+      sections.push(`
+        <div class="weekly-group">
+          <h3 class="weekly-group-title">阶段 / 寒暑假课程（${datedRules.length}）</h3>
+          <div class="weekly-group-grid">${datedRules.map(renderCard).join("")}</div>
+        </div>
+      `);
+    }
+
+    container.innerHTML = summaryBanner + sections.join("");
 
     container.querySelectorAll("button[data-rule-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
