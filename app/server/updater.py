@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
@@ -354,48 +355,94 @@ class UpdateManager:
         with urlopen(req, timeout=timeout) as resp:
             return resp.read()
 
-    def check_update(self, include_prerelease: bool = True, proxy: str = "") -> Dict[str, Any]:
-        current = self.boot_version
-        effective_proxy = resolve_proxy(proxy)
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=15"
-        raw = self._http_get_bytes(
-            url,
-            proxy=effective_proxy,
-            headers={"Accept": "application/vnd.github+json"},
-            timeout=25,
-        )
-        releases = json.loads(raw.decode("utf-8"))
-
+    def _parse_releases_atom(self, xml_bytes: bytes, include_prerelease: bool) -> List[Dict[str, Any]]:
+        """Fallback parser for github.com/<repo>/releases.atom (immune to api.github.com 403 rate limits)."""
+        root = ET.fromstring(xml_bytes)
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
         candidates: List[Dict[str, Any]] = []
-        for rel in releases:
-            if rel.get("draft"):
+        for entry in root.findall("atom:entry", ns):
+            link_el = entry.find("atom:link", ns)
+            href = (link_el.attrib.get("href") or "") if link_el is not None else ""
+            m_tag = re.search(r"/releases/tag/([^/?#]+)$", href)
+            if not m_tag:
                 continue
-            if rel.get("prerelease") and not include_prerelease:
+            tag = m_tag.group(1)
+            title_el = entry.find("atom:title", ns)
+            title = (title_el.text or tag) if title_el is not None else tag
+            is_pre = ("测试版" in title) or ("-custom." in tag and not include_prerelease)
+            if ("测试版" in title) and not include_prerelease:
                 continue
-            tag = rel.get("tag_name", "")
             manifest_ver = tag_to_manifest_version(tag)
             if not manifest_ver:
                 continue
-            assets = rel.get("assets") or []
-            fpk_asset = next((a for a in assets if str(a.get("name", "")).endswith(".fpk")), None)
-            sha_asset = next((a for a in assets if str(a.get("name", "")).endswith(".fpk.sha256")), None)
-            if not fpk_asset:
-                continue
+            updated_el = entry.find("atom:updated", ns)
+            published_at = (updated_el.text or "") if updated_el is not None else ""
+            base_dl = f"https://github.com/{GITHUB_REPO}/releases/download/{tag}"
             candidates.append(
                 {
                     "tag": tag,
                     "version": manifest_ver,
-                    "prerelease": bool(rel.get("prerelease")),
-                    "name": rel.get("name") or tag,
-                    "notes": rel.get("body") or "",
-                    "published_at": rel.get("published_at") or "",
-                    "html_url": rel.get("html_url") or "",
-                    "fpk_url": fpk_asset.get("browser_download_url", ""),
-                    "fpk_name": fpk_asset.get("name", ""),
-                    "fpk_size": fpk_asset.get("size", 0),
-                    "sha256_url": sha_asset.get("browser_download_url", "") if sha_asset else "",
+                    "prerelease": "测试版" in title,
+                    "name": title,
+                    "notes": "",
+                    "published_at": published_at,
+                    "html_url": href,
+                    "fpk_url": f"{base_dl}/{APP_NAME}.fpk",
+                    "fpk_name": f"{APP_NAME}.fpk",
+                    "fpk_size": 0,
+                    "sha256_url": f"{base_dl}/{APP_NAME}.fpk.sha256",
                 }
             )
+        return candidates
+
+    def check_update(self, include_prerelease: bool = True, proxy: str = "") -> Dict[str, Any]:
+        current = self.boot_version
+        effective_proxy = resolve_proxy(proxy)
+        candidates: List[Dict[str, Any]] = []
+
+        # Primary: GitHub Releases API; automatic fallback to releases.atom on 403 rate limit
+        api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=15"
+        try:
+            raw = self._http_get_bytes(
+                api_url,
+                proxy=effective_proxy,
+                headers={"Accept": "application/vnd.github+json"},
+                timeout=25,
+            )
+            releases = json.loads(raw.decode("utf-8"))
+            for rel in releases:
+                if rel.get("draft"):
+                    continue
+                if rel.get("prerelease") and not include_prerelease:
+                    continue
+                tag = rel.get("tag_name", "")
+                manifest_ver = tag_to_manifest_version(tag)
+                if not manifest_ver:
+                    continue
+                assets = rel.get("assets") or []
+                fpk_asset = next((a for a in assets if str(a.get("name", "")).endswith(".fpk")), None)
+                sha_asset = next((a for a in assets if str(a.get("name", "")).endswith(".fpk.sha256")), None)
+                if not fpk_asset:
+                    continue
+                candidates.append(
+                    {
+                        "tag": tag,
+                        "version": manifest_ver,
+                        "prerelease": bool(rel.get("prerelease")),
+                        "name": rel.get("name") or tag,
+                        "notes": rel.get("body") or "",
+                        "published_at": rel.get("published_at") or "",
+                        "html_url": rel.get("html_url") or "",
+                        "fpk_url": fpk_asset.get("browser_download_url", ""),
+                        "fpk_name": fpk_asset.get("name", ""),
+                        "fpk_size": fpk_asset.get("size", 0),
+                        "sha256_url": sha_asset.get("browser_download_url", "") if sha_asset else "",
+                    }
+                )
+        except Exception:
+            atom_url = f"https://github.com/{GITHUB_REPO}/releases.atom"
+            atom_raw = self._http_get_bytes(atom_url, proxy=effective_proxy, timeout=25)
+            candidates = self._parse_releases_atom(atom_raw, include_prerelease=include_prerelease)
 
         if not candidates:
             return {

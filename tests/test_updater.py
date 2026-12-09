@@ -22,6 +22,23 @@ class TestUpdaterAppCenterRules(unittest.TestCase):
         self.assertEqual(resolve_proxy("socks5h://127.0.0.1:7890", probe_local=False), "socks5h://127.0.0.1:7890")
         self.assertEqual(resolve_proxy("", probe_local=False), "")
 
+    def test_releases_atom_fallback_parser(self):
+        from updater import UpdateManager
+
+        atom_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <title>v0.1.0-custom.17\xef\xbc\x88\xe6\xb5\x8b\xe8\xaf\x95\xe7\x89\x88\xef\xbc\x89</title>
+            <link rel="alternate" type="text/html" href="https://github.com/qianyueping1211/fnos-family-schedule/releases/tag/v0.1.0-custom.17"/>
+            <updated>2026-12-09T15:50:00Z</updated>
+          </entry>
+        </feed>"""
+        mgr = UpdateManager(boot_version="0.1.15")
+        items = mgr._parse_releases_atom(atom_xml, include_prerelease=True)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["version"], "0.1.17")
+        self.assertTrue(items[0]["fpk_url"].endswith("/v0.1.0-custom.17/family-schedule.fpk"))
+
     def test_version_parsing(self):
         self.assertEqual(tag_to_manifest_version("v0.1.0-custom.8"), "0.1.8")
         self.assertEqual(tag_to_manifest_version("v1.2.3-custom.45"), "1.2.3045")
