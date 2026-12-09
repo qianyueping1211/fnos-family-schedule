@@ -274,9 +274,10 @@ class AppCenterClient:
 
 
 class UpdateManager:
-    def __init__(self, app_dir: Optional[str] = None, var_dir: Optional[str] = None):
+    def __init__(self, app_dir: Optional[str] = None, var_dir: Optional[str] = None, boot_version: Optional[str] = None):
         self.app_dir = app_dir or os.path.dirname(os.path.abspath(__file__))
         self.var_dir = var_dir or os.environ.get("TRIM_PKGVAR", self.app_dir)
+        self.boot_version = boot_version or get_installed_version(self.app_dir)
         self._lock = threading.Lock()
         self._state: Dict[str, Any] = {
             "status": "idle",  # idle | running | restarting | completed | failed
@@ -290,7 +291,7 @@ class UpdateManager:
     def get_status(self) -> Dict[str, Any]:
         with self._lock:
             st = dict(self._state)
-        st["current_version"] = get_installed_version(self.app_dir)
+        st["current_version"] = self.boot_version
         return st
 
     def _set_state(self, **kwargs: Any) -> None:
@@ -418,10 +419,21 @@ class UpdateManager:
             message=f"已更新到 v{target_version}，正在重启服务...",
         )
 
-        main_cmd = os.path.join(os.path.dirname(app_dest), "cmd", "main")
-        if os.path.isfile(main_cmd):
+        main_cmd = ""
+        for cand in (
+            os.path.join(os.path.dirname(app_dest), "cmd", "main"),
+            f"/var/apps/{APP_NAME}/cmd/main",
+        ):
+            if os.path.isfile(cand):
+                main_cmd = cand
+                break
+        if main_cmd:
+            env = dict(os.environ)
+            env["TRIM_APPDEST"] = app_dest
+            env["TRIM_PKGVAR"] = self.var_dir
             subprocess.Popen(
                 ["/bin/bash", "-c", f"sleep 1 && /bin/bash '{main_cmd}' restart"],
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

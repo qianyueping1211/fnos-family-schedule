@@ -26,6 +26,7 @@ from updater import UpdateManager, get_installed_version
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 GATEWAY_PREFIX = "/app/family-schedule"
+BOOT_VERSION = get_installed_version()
 
 
 class ScheduleHTTPServer(ThreadingHTTPServer):
@@ -35,7 +36,7 @@ class ScheduleHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address: Tuple[str, int], handler_cls, db: ScheduleDB, updater: Optional[UpdateManager] = None):
         super().__init__(server_address, handler_cls)
         self.db = db
-        self.updater = updater or UpdateManager()
+        self.updater = updater or UpdateManager(boot_version=BOOT_VERSION)
 
 
 if hasattr(socketserver, "UnixStreamServer"):
@@ -45,7 +46,7 @@ if hasattr(socketserver, "UnixStreamServer"):
         def __init__(self, socket_path: str, handler_cls, db: ScheduleDB, updater: Optional[UpdateManager] = None):
             super().__init__(socket_path, handler_cls)
             self.db = db
-            self.updater = updater or UpdateManager()
+            self.updater = updater or UpdateManager(boot_version=BOOT_VERSION)
 else:
     ScheduleUnixHTTPServer = None  # type: ignore[assignment]
 
@@ -109,7 +110,7 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -141,7 +142,7 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
 
             # Health check
             if path == "/api/health" and method == "GET":
-                self._send_json(HTTPStatus.OK, {"ok": True, "version": get_installed_version()})
+                self._send_json(HTTPStatus.OK, {"ok": True, "version": BOOT_VERSION})
                 return
 
             # In-app one-click update
@@ -361,7 +362,7 @@ def main() -> None:
     args = parser.parse_args()
 
     db = ScheduleDB(args.db)
-    updater = UpdateManager(var_dir=os.path.dirname(os.path.abspath(args.db)))
+    updater = UpdateManager(var_dir=os.path.dirname(os.path.abspath(args.db)), boot_version=BOOT_VERSION)
     server = ScheduleHTTPServer((args.host, args.port), ScheduleRequestHandler, db, updater)
     unix_server = None
     unix_thread = None
