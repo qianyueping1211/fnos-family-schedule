@@ -203,6 +203,10 @@
                 包含测试版（prerelease）
               </label>
             </div>
+            <div class="form-group">
+              <label for="cfgUpdateProxy">本地代理地址（可选，留空自动探测本机代理）</label>
+              <input type="text" id="cfgUpdateProxy" placeholder="如：http://127.0.0.1:7890 或 socks5h://127.0.0.1:7890" />
+            </div>
             <div id="updateInfoBox" class="hint-text" style="margin-top:10px;"></div>
             <div class="backup-actions">
               <button class="btn btn-secondary" id="btnCheckUpdate">检查更新</button>

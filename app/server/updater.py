@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 
 GITHUB_REPO = "qianyueping1211/fnos-family-schedule"
@@ -25,6 +25,38 @@ APP_NAME = "family-schedule"
 APPCENTER_SOCKET = "/var/run/com.trim.app.center.sock"
 ERR_CODE_10900 = 10900
 MAX_SUBMIT_10900_RETRIES = 3
+COMMON_LOCAL_PROXY_PORTS = (7890, 7897, 7893, 10809, 10808, 20171, 20172, 1080, 8080)
+
+
+def _probe_tcp_port(host: str, port: int, timeout: float = 0.15) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        return s.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def resolve_proxy(configured_proxy: str = "", probe_local: bool = True) -> str:
+    """Resolve proxy in priority order: user config > env vars > auto-detected local NAS proxy."""
+    cfg = (configured_proxy or "").strip()
+    if cfg:
+        if "://" not in cfg:
+            cfg = f"http://{cfg}"
+        return cfg
+
+    for env_key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        val = (os.environ.get(env_key) or "").strip()
+        if val:
+            return val
+
+    if probe_local:
+        for port in COMMON_LOCAL_PROXY_PORTS:
+            if _probe_tcp_port("127.0.0.1", port):
+                return f"http://127.0.0.1:{port}"
+    return ""
 
 
 class AppCenterError(Exception):
@@ -299,12 +331,40 @@ class UpdateManager:
             self._state.update(kwargs)
             self._state["updated_at"] = int(time.time())
 
-    def check_update(self, include_prerelease: bool = True) -> Dict[str, Any]:
-        current = get_installed_version(self.app_dir)
+    def _http_get_bytes(self, url: str, proxy: str = "", headers: Optional[Dict[str, str]] = None, timeout: int = 30) -> bytes:
+        hdrs = {"User-Agent": "fnos-family-schedule-updater"}
+        if headers:
+            hdrs.update(headers)
+        curl_bin = shutil.which("curl")
+        if curl_bin and proxy:
+            cmd = [curl_bin, "-fsSL", "--connect-timeout", "15", "--max-time", str(timeout), "--proxy", proxy]
+            for k, v in hdrs.items():
+                cmd.extend(["-H", f"{k}: {v}"])
+            cmd.append(url)
+            proc = subprocess.run(cmd, capture_output=True)
+            if proc.returncode == 0:
+                return proc.stdout
+            raise AppCenterError(f"通过代理 {proxy} 请求失败: {proc.stderr.decode('utf-8', 'replace').strip()[:160]}")
+
+        req = Request(url, headers=hdrs)
+        if proxy and not proxy.startswith("socks"):
+            opener = build_opener(ProxyHandler({"http": proxy, "https": proxy}))
+            with opener.open(req, timeout=timeout) as resp:
+                return resp.read()
+        with urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+
+    def check_update(self, include_prerelease: bool = True, proxy: str = "") -> Dict[str, Any]:
+        current = self.boot_version
+        effective_proxy = resolve_proxy(proxy)
         url = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=15"
-        req = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "fnos-family-schedule-updater"})
-        with urlopen(req, timeout=15) as resp:
-            releases = json.loads(resp.read().decode("utf-8"))
+        raw = self._http_get_bytes(
+            url,
+            proxy=effective_proxy,
+            headers={"Accept": "application/vnd.github+json"},
+            timeout=25,
+        )
+        releases = json.loads(raw.decode("utf-8"))
 
         candidates: List[Dict[str, Any]] = []
         for rel in releases:
@@ -342,6 +402,7 @@ class UpdateManager:
                 "current_version": current,
                 "has_update": False,
                 "latest": None,
+                "proxy_used": effective_proxy,
             }
 
         candidates.sort(key=lambda x: parse_version_tuple(x["version"]), reverse=True)
@@ -350,9 +411,10 @@ class UpdateManager:
             "current_version": current,
             "has_update": is_newer_version(latest["version"], current),
             "latest": latest,
+            "proxy_used": effective_proxy,
         }
 
-    def start_update(self, include_prerelease: bool = True) -> Dict[str, Any]:
+    def start_update(self, include_prerelease: bool = True, proxy: str = "") -> Dict[str, Any]:
         with self._lock:
             if self._state["status"] == "running":
                 return dict(self._state)
@@ -365,13 +427,29 @@ class UpdateManager:
                 "updated_at": int(time.time()),
             }
 
-        t = threading.Thread(target=self._run_update_worker, args=(include_prerelease,), daemon=True)
+        t = threading.Thread(target=self._run_update_worker, args=(include_prerelease, proxy), daemon=True)
         t.start()
         return self.get_status()
 
-    def _download_file(self, url: str, dest: str) -> None:
+    def _download_file(self, url: str, dest: str, proxy: str = "") -> None:
+        curl_bin = shutil.which("curl")
+        if curl_bin and proxy:
+            cmd = [
+                curl_bin, "-fsSL", "--retry", "2", "--connect-timeout", "15", "--max-time", "120",
+                "--proxy", proxy, "-H", "User-Agent: fnos-family-schedule-updater", "-o", dest, url,
+            ]
+            proc = subprocess.run(cmd, capture_output=True)
+            if proc.returncode == 0:
+                return
+            raise AppCenterError(f"通过代理 {proxy} 下载失败: {proc.stderr.decode('utf-8', 'replace').strip()[:160]}")
+
         req = Request(url, headers={"User-Agent": "fnos-family-schedule-updater"})
-        with urlopen(req, timeout=60) as resp, open(dest, "wb") as f:
+        if proxy and not proxy.startswith("socks"):
+            opener = build_opener(ProxyHandler({"http": proxy, "https": proxy}))
+            with opener.open(req, timeout=90) as resp, open(dest, "wb") as f:
+                shutil.copyfileobj(resp, f)
+            return
+        with urlopen(req, timeout=90) as resp, open(dest, "wb") as f:
             shutil.copyfileobj(resp, f)
 
     def _hot_replace_from_fpk(self, fpk_path: str, target_version: str) -> None:
@@ -440,31 +518,34 @@ class UpdateManager:
                 start_new_session=True,
             )
 
-    def _run_update_worker(self, include_prerelease: bool) -> None:
+    def _run_update_worker(self, include_prerelease: bool, proxy: str = "") -> None:
         try:
-            info = self.check_update(include_prerelease=include_prerelease)
+            effective_proxy = resolve_proxy(proxy)
+            info = self.check_update(include_prerelease=include_prerelease, proxy=effective_proxy)
             latest = info.get("latest")
             if not latest or not info.get("has_update"):
                 self._set_state(status="completed", stage="done", message="当前已是最新版本")
                 return
 
             target_ver = latest["version"]
+            proxy_hint = f"（代理 {effective_proxy}）" if effective_proxy else ""
             self._set_state(
                 stage="downloading",
                 target_version=target_ver,
-                message=f"正在下载 v{target_ver} ({latest['tag']})...",
+                message=f"正在下载 v{target_ver} ({latest['tag']}){proxy_hint}...",
             )
 
             upd_dir = os.path.join(self.var_dir, "updates")
             os.makedirs(upd_dir, exist_ok=True)
             fpk_path = os.path.join(upd_dir, f"{APP_NAME}-{target_ver}.fpk")
-            self._download_file(latest["fpk_url"], fpk_path)
+            self._download_file(latest["fpk_url"], fpk_path, proxy=effective_proxy)
 
             expected_sha = ""
             if latest.get("sha256_url"):
                 sha_path = fpk_path + ".sha256"
-                self._download_file(latest["sha256_url"], sha_path)
-                expected_sha = open(sha_path, "r", encoding="utf-8").read().strip().split()[0]
+                self._download_file(latest["sha256_url"], sha_path, proxy=effective_proxy)
+                with open(sha_path, "r", encoding="utf-8") as sf:
+                    expected_sha = sf.read().strip().split()[0]
 
             self._set_state(stage="verifying", message="正在校验安装包 SHA-256 与完整性...")
             verify_fpk_archive(fpk_path, expected_sha, target_ver)

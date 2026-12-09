@@ -30,6 +30,7 @@ DEFAULT_SETTINGS = {
     "min_gap_min": 30,
     "day_start_time": "08:00",
     "day_end_time": "21:30",
+    "update_proxy": "",
 }
 
 

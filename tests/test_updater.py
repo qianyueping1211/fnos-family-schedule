@@ -11,11 +11,17 @@ from updater import (  # noqa: E402
     AppCenterError,
     ERR_CODE_10900,
     is_newer_version,
+    resolve_proxy,
     tag_to_manifest_version,
 )
 
 
 class TestUpdaterAppCenterRules(unittest.TestCase):
+    def test_proxy_resolution(self):
+        self.assertEqual(resolve_proxy("127.0.0.1:7890", probe_local=False), "http://127.0.0.1:7890")
+        self.assertEqual(resolve_proxy("socks5h://127.0.0.1:7890", probe_local=False), "socks5h://127.0.0.1:7890")
+        self.assertEqual(resolve_proxy("", probe_local=False), "")
+
     def test_version_parsing(self):
         self.assertEqual(tag_to_manifest_version("v0.1.0-custom.8"), "0.1.8")
         self.assertEqual(tag_to_manifest_version("v1.2.3-custom.45"), "1.2.3045")

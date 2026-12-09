@@ -157,7 +157,10 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
             updater: UpdateManager = self.server.updater  # type: ignore[attr-defined]
             if path == "/api/update/check" and method == "GET":
                 inc_pre = qs.get("prerelease", ["1"])[0] not in ("0", "false", "False")
-                self._send_json(HTTPStatus.OK, updater.check_update(include_prerelease=inc_pre))
+                proxy = qs.get("proxy", [None])[0]
+                if proxy is None:
+                    proxy = str(db.get_settings().get("update_proxy") or "")
+                self._send_json(HTTPStatus.OK, updater.check_update(include_prerelease=inc_pre, proxy=proxy))
                 return
             if path == "/api/update/status" and method == "GET":
                 self._send_json(HTTPStatus.OK, updater.get_status())
@@ -165,7 +168,10 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/update/apply" and method == "POST":
                 data = self._read_json_body()
                 inc_pre = bool(data.get("include_prerelease", True))
-                self._send_json(HTTPStatus.OK, updater.start_update(include_prerelease=inc_pre))
+                proxy = data.get("proxy")
+                if proxy is None:
+                    proxy = str(db.get_settings().get("update_proxy") or "")
+                self._send_json(HTTPStatus.OK, updater.start_update(include_prerelease=inc_pre, proxy=str(proxy)))
                 return
 
             # Settings

@@ -624,6 +624,8 @@
     document.getElementById("cfgMinGap").value = s.min_gap_min;
     document.getElementById("cfgDayStart").value = s.day_start_time;
     document.getElementById("cfgDayEnd").value = s.day_end_time;
+    const proxyInput = document.getElementById("cfgUpdateProxy");
+    if (proxyInput) proxyInput.value = s.update_proxy || "";
 
     renderCycleEditor();
 
@@ -1137,17 +1139,21 @@
       const box = document.getElementById("updateInfoBox");
       const applyBtn = document.getElementById("btnApplyUpdate");
       const incPre = document.getElementById("chkIncludePrerelease").checked ? "1" : "0";
+      const proxyVal = (document.getElementById("cfgUpdateProxy")?.value || "").trim();
       box.textContent = "正在检查 GitHub 最新版本...";
       applyBtn.classList.add("hidden");
       try {
-        const res = await api(`/api/update/check?prerelease=${incPre}`);
+        await api("/api/settings", { method: "PUT", body: JSON.stringify({ update_proxy: proxyVal }) });
+        const params = new URLSearchParams({ prerelease: incPre, proxy: proxyVal });
+        const res = await api(`/api/update/check?${params.toString()}`);
         document.getElementById("updateCurrentVer").textContent = `v${res.current_version}`;
+        const proxyTag = res.proxy_used ? `（经由代理 ${escapeHtml(res.proxy_used)}）` : "";
         if (res.has_update && res.latest) {
-          box.innerHTML = `发现新版本 <strong>v${escapeHtml(res.latest.version)}</strong>（${escapeHtml(res.latest.tag)}${res.latest.prerelease ? " · 测试版" : ""}）`;
+          box.innerHTML = `发现新版本 <strong>v${escapeHtml(res.latest.version)}</strong>（${escapeHtml(res.latest.tag)}${res.latest.prerelease ? " · 测试版" : ""}）${proxyTag}`;
           applyBtn.classList.remove("hidden");
           applyBtn.disabled = false;
         } else {
-          box.textContent = `当前已是最新版本（v${res.current_version}）`;
+          box.textContent = `当前已是最新版本（v${res.current_version}）${res.proxy_used ? "（经由代理 " + res.proxy_used + "）" : ""}`;
         }
       } catch (err) {
         box.textContent = `检查更新失败：${err.message}`;
@@ -1158,13 +1164,15 @@
       const applyBtn = document.getElementById("btnApplyUpdate");
       const box = document.getElementById("updateInfoBox");
       const incPre = document.getElementById("chkIncludePrerelease").checked;
+      const proxyVal = (document.getElementById("cfgUpdateProxy")?.value || "").trim();
       const prevVer = document.getElementById("updateCurrentVer").textContent.replace(/^v/, "");
       applyBtn.disabled = true;
       box.textContent = "正在启动一键更新...";
       try {
+        await api("/api/settings", { method: "PUT", body: JSON.stringify({ update_proxy: proxyVal }) });
         await api("/api/update/apply", {
           method: "POST",
-          body: JSON.stringify({ include_prerelease: incPre })
+          body: JSON.stringify({ include_prerelease: incPre, proxy: proxyVal })
         });
         if (updatePollTimer) clearInterval(updatePollTimer);
         updatePollTimer = setInterval(() => pollUpdateStatus(prevVer), 2000);
