@@ -11,7 +11,9 @@ import mimetypes
 import os
 import posixpath
 import signal
+import socketserver
 import sys
+import threading
 import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +24,8 @@ from db import ScheduleDB
 
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.6"
+GATEWAY_PREFIX = "/app/family-schedule"
 
 
 class ScheduleHTTPServer(ThreadingHTTPServer):
@@ -32,6 +35,17 @@ class ScheduleHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address: Tuple[str, int], handler_cls, db: ScheduleDB):
         super().__init__(server_address, handler_cls)
         self.db = db
+
+
+if hasattr(socketserver, "UnixStreamServer"):
+    class ScheduleUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+        def __init__(self, socket_path: str, handler_cls, db: ScheduleDB):
+            super().__init__(socket_path, handler_cls)
+            self.db = db
+else:
+    ScheduleUnixHTTPServer = None  # type: ignore[assignment]
 
 
 class ScheduleRequestHandler(BaseHTTPRequestHandler):
@@ -93,9 +107,21 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         parsed = urlparse(self.path)
-        path = parsed.path
+        raw_path = parsed.path
         qs = parse_qs(parsed.query)
         db: ScheduleDB = self.server.db  # type: ignore[attr-defined]
+
+        # Support both root (/) and fnOS App Gateway prefix (/app/family-schedule/)
+        if raw_path == GATEWAY_PREFIX and method == "GET":
+            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+            self.send_header("Location", GATEWAY_PREFIX + "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if raw_path.startswith(GATEWAY_PREFIX + "/"):
+            path = raw_path[len(GATEWAY_PREFIX):]
+        else:
+            path = raw_path
 
         try:
             if not path.startswith("/api/"):
@@ -298,9 +324,10 @@ def create_server(host: str, port: int, db_path: str) -> ScheduleHTTPServer:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="家庭排班排课 fnOS Web 服务")
+    parser = argparse.ArgumentParser(description="排课 fnOS Web 服务")
     parser.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "18320")))
+    parser.add_argument("--unix-socket", default=os.environ.get("GATEWAY_SOCKET", ""))
     parser.add_argument(
         "--db",
         default=os.environ.get(
@@ -310,11 +337,29 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    server = create_server(args.host, args.port, args.db)
+    db = ScheduleDB(args.db)
+    server = ScheduleHTTPServer((args.host, args.port), ScheduleRequestHandler, db)
+    unix_server = None
+    unix_thread = None
+
+    if args.unix_socket and ScheduleUnixHTTPServer is not None:
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(args.unix_socket)), exist_ok=True)
+            if os.path.exists(args.unix_socket):
+                os.unlink(args.unix_socket)
+            unix_server = ScheduleUnixHTTPServer(args.unix_socket, ScheduleRequestHandler, db)
+            os.chmod(args.unix_socket, 0o666)
+            unix_thread = threading.Thread(target=unix_server.serve_forever, daemon=True)
+            unix_thread.start()
+            sys.stderr.write(f"Gateway Unix socket listening on {args.unix_socket}\n")
+        except Exception as exc:
+            sys.stderr.write(f"Warning: failed to bind Unix socket {args.unix_socket}: {exc}\n")
 
     def handle_signal(signum, frame):
         sys.stderr.write(f"Received signal {signum}, shutting down...\n")
-        server.shutdown()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+        if unix_server is not None:
+            threading.Thread(target=unix_server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
@@ -324,6 +369,13 @@ def main() -> None:
         server.serve_forever()
     finally:
         server.server_close()
+        if unix_server is not None:
+            unix_server.server_close()
+            try:
+                if os.path.exists(args.unix_socket):
+                    os.unlink(args.unix_socket)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

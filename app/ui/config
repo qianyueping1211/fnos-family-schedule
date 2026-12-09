@@ -4,10 +4,11 @@
             "title": "排课",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
-            "protocol": "http",
-            "port": "18320",
-            "url": "/",
-            "allUsers": true
+            "protocol": "",
+            "url": "/app/family-schedule/",
+            "allUsers": true,
+            "gatewayPrefix": "/app/family-schedule",
+            "gatewaySocket": "family-schedule.sock"
         }
     }
 }

@@ -222,10 +222,14 @@ class TestHTTPServerAPI(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
 
-        for asset in ("/", "/style.css", "/app.js", "/lunar.js"):
+        for asset in ("/", "/style.css", "/app.js", "/lunar.js", "/app/family-schedule/", "/app/family-schedule/style.css"):
             st, text = self._req(asset)
             self.assertEqual(st, 200, f"Asset {asset} failed")
             self.assertTrue(len(text) > 100)
+
+        st_gw, data_gw = self._req("/app/family-schedule/api/health")
+        self.assertEqual(st_gw, 200)
+        self.assertTrue(data_gw["ok"])
 
     def test_course_api_conflict_409(self):
         st, _ = self._req(

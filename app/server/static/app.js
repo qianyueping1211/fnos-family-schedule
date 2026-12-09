@@ -66,8 +66,11 @@
     }, 3000);
   }
 
+  const API_BASE = window.location.pathname.startsWith("/app/family-schedule") ? "/app/family-schedule" : "";
+
   async function api(url, options = {}) {
-    const res = await fetch(url, {
+    const fullUrl = url.startsWith("/") ? `${API_BASE}${url}` : url;
+    const res = await fetch(fullUrl, {
       headers: { "Content-Type": "application/json" },
       ...options
     });

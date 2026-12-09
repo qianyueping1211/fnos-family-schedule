@@ -6,6 +6,7 @@ VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
 LOG_FILE="${VAR_DIR}/app.log"
 PID_FILE="${VAR_DIR}/app.pid"
 DB_FILE="${VAR_DIR}/schedule.db"
+SOCKET_FILE="${APP_DIR}/family-schedule.sock"
 PORT="${PORT:-18320}"
 PYTHON_BIN="$(command -v python3 2>/dev/null || echo /usr/bin/python3)"
 
@@ -37,7 +38,7 @@ status() {
         if check_process "${pid}"; then
             return 0
         fi
-        rm -f "${PID_FILE}" 2>/dev/null || true
+        rm -f "${PID_FILE}" "${SOCKET_FILE}" 2>/dev/null || true
     fi
     return 3
 }
@@ -62,7 +63,7 @@ start_process() {
     export SCHEDULE_DB_PATH="${DB_FILE}"
     export PORT="${PORT}"
 
-    nohup "${PYTHON_BIN}" "${APP_DIR}/server/app.py" --host 0.0.0.0 --port "${PORT}" --db "${DB_FILE}" </dev/null >> "${LOG_FILE}" 2>&1 &
+    nohup "${PYTHON_BIN}" "${APP_DIR}/server/app.py" --host 0.0.0.0 --port "${PORT}" --db "${DB_FILE}" --unix-socket "${SOCKET_FILE}" </dev/null >> "${LOG_FILE}" 2>&1 &
     local pid=$!
     echo "${pid}" > "${PID_FILE}"
 
@@ -96,7 +97,7 @@ stop_process() {
                 kill -KILL "${pid}" 2>/dev/null || true
             fi
         fi
-        rm -f "${PID_FILE}" 2>/dev/null || true
+        rm -f "${PID_FILE}" "${SOCKET_FILE}" 2>/dev/null || true
     fi
     return 0
 }
