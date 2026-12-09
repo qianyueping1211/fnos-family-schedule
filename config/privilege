@@ -1,5 +1,7 @@
 {
     "defaults": {
         "run-as": "package"
-    }
+    },
+    "username": "family-schedule",
+    "groupname": "family-schedule"
 }

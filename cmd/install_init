@@ -1,4 +1,2 @@
 #!/bin/bash
-set -e
-mkdir -p "${TRIM_PKGVAR:-/tmp/family-schedule}"
 exit 0

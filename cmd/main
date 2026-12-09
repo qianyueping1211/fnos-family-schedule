@@ -1,16 +1,25 @@
 #!/bin/bash
 
-APP_DIR="${TRIM_APPDEST:-$(cd "$(dirname "$0")/../app" && pwd)}"
-VAR_DIR="${TRIM_PKGVAR:-/tmp/family-schedule}"
+APP_NAME="family-schedule"
+APP_DIR="${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
 LOG_FILE="${VAR_DIR}/app.log"
 PID_FILE="${VAR_DIR}/app.pid"
 DB_FILE="${VAR_DIR}/schedule.db"
 PORT="${PORT:-18320}"
+PYTHON_BIN="$(command -v python3 2>/dev/null || echo /usr/bin/python3)"
 
-mkdir -p "${VAR_DIR}"
+mkdir -p "${VAR_DIR}" 2>/dev/null || true
 
 log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}" 2>/dev/null || true
+}
+
+report_err() {
+    log_msg "ERROR: $1"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null || true
+    fi
 }
 
 check_process() {
@@ -21,21 +30,42 @@ check_process() {
     return 1
 }
 
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if check_process "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}" 2>/dev/null || true
+    fi
+    return 3
+}
+
 start_process() {
     if status; then
         log_msg "Service already running"
         return 0
     fi
 
-    log_msg "Starting family-schedule on port ${PORT}..."
+    if [ ! -x "${PYTHON_BIN}" ]; then
+        report_err "未找到 python3 运行环境 (${PYTHON_BIN})"
+        return 1
+    fi
+
+    if [ ! -f "${APP_DIR}/server/app.py" ]; then
+        report_err "应用主程序缺失: ${APP_DIR}/server/app.py"
+        return 1
+    fi
+
+    log_msg "Starting ${APP_NAME} on port ${PORT} (db=${DB_FILE})..."
     export SCHEDULE_DB_PATH="${DB_FILE}"
     export PORT="${PORT}"
 
-    nohup python3 "${APP_DIR}/server/app.py" --host 0.0.0.0 --port "${PORT}" --db "${DB_FILE}" >> "${LOG_FILE}" 2>&1 &
+    nohup "${PYTHON_BIN}" "${APP_DIR}/server/app.py" --host 0.0.0.0 --port "${PORT}" --db "${DB_FILE}" </dev/null >> "${LOG_FILE}" 2>&1 &
     local pid=$!
     echo "${pid}" > "${PID_FILE}"
 
-    # Wait briefly to verify startup
     for _ in 1 2 3 4 5; do
         sleep 0.5
         if check_process "${pid}"; then
@@ -44,8 +74,8 @@ start_process() {
         fi
     done
 
-    log_msg "Failed to start family-schedule"
-    rm -f "${PID_FILE}"
+    report_err "服务启动失败，请查看日志 ${LOG_FILE}"
+    rm -f "${PID_FILE}" 2>/dev/null || true
     return 1
 }
 
@@ -54,8 +84,8 @@ stop_process() {
         local pid
         pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
         if check_process "${pid}"; then
-            log_msg "Stopping family-schedule (PID ${pid})..."
-            kill -TERM "${pid}" 2>/dev/null
+            log_msg "Stopping ${APP_NAME} (PID ${pid})..."
+            kill -TERM "${pid}" 2>/dev/null || true
             local count=0
             while check_process "${pid}" && [ "${count}" -lt 10 ]; do
                 sleep 0.5
@@ -63,24 +93,12 @@ stop_process() {
             done
             if check_process "${pid}"; then
                 log_msg "Force killing PID ${pid}"
-                kill -KILL "${pid}" 2>/dev/null
+                kill -KILL "${pid}" 2>/dev/null || true
             fi
         fi
-        rm -f "${PID_FILE}"
+        rm -f "${PID_FILE}" 2>/dev/null || true
     fi
     return 0
-}
-
-status() {
-    if [ -f "${PID_FILE}" ]; then
-        local pid
-        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
-        if check_process "${pid}"; then
-            return 0
-        fi
-        rm -f "${PID_FILE}"
-    fi
-    return 3
 }
 
 case "$1" in
