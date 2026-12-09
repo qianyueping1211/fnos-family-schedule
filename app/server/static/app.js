@@ -590,7 +590,7 @@
     if (longTermRules.length) {
       sections.push(`
         <div class="weekly-group">
-          <h3 class="weekly-group-title">长期有效（${longTermRules.length}）</h3>
+          <h3 class="weekly-group-title">长期课程（${longTermRules.length}）</h3>
           <div class="weekly-group-grid">${longTermRules.map(renderCard).join("")}</div>
         </div>
       `);
@@ -598,7 +598,7 @@
     if (datedRules.length) {
       sections.push(`
         <div class="weekly-group">
-          <h3 class="weekly-group-title">阶段 / 寒暑假课程（${datedRules.length}）</h3>
+          <h3 class="weekly-group-title">阶段课程（${datedRules.length}）</h3>
           <div class="weekly-group-grid">${datedRules.map(renderCard).join("")}</div>
         </div>
       `);
