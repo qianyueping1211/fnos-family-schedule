@@ -258,12 +258,12 @@
       .join("");
 
     grid.querySelectorAll(".day-cell").forEach((cell) => {
-      cell.addEventListener("click", async () => {
+      cell.addEventListener("click", () => {
         const d = cell.dataset.date;
         state.selectedDate = d;
         grid.querySelectorAll(".day-cell.selected").forEach((el) => el.classList.remove("selected"));
         cell.classList.add("selected");
-        await renderDayDrawer(d);
+        renderDayDrawer(d);
         openMobileDrawer();
       });
     });
@@ -402,28 +402,31 @@
       });
     }
 
-    // Recommend slots
+    // Recommend slots (async background load so mobile popup opens in 0ms)
     const recEl = document.getElementById("drawerRecommendSlots");
-    try {
-      const rec = await api(`/api/recommend-slots?date=${dateStr}`);
-      if (!rec.slots.length) {
-        recEl.innerHTML = `<span class="hint-text">当天已排满，无符合 ${rec.duration_min} 分钟 + ${rec.min_gap_min} 分钟空档的时段</span>`;
-      } else {
-        recEl.innerHTML = rec.slots
-          .slice(0, 6)
-          .map(
-            (s) => `<button class="slot-chip" data-start="${s.start_time}">${s.start_time}-${s.end_time}</button>`
-          )
-          .join("");
-        recEl.querySelectorAll(".slot-chip").forEach((chip) => {
-          chip.addEventListener("click", () => {
-            openCourseModal({ mode: "create", date: dateStr, startTime: chip.dataset.start });
+    recEl.innerHTML = `<span class="hint-text">正在计算推荐时段...</span>`;
+    api(`/api/recommend-slots?date=${dateStr}`)
+      .then((rec) => {
+        if (state.selectedDate !== dateStr) return;
+        if (!rec.slots.length) {
+          recEl.innerHTML = `<span class="hint-text">当天已排满，无符合 ${rec.duration_min} 分钟 + ${rec.min_gap_min} 分钟空档的时段</span>`;
+        } else {
+          recEl.innerHTML = rec.slots
+            .slice(0, 6)
+            .map(
+              (s) => `<button class="slot-chip" data-start="${s.start_time}">${s.start_time}-${s.end_time}</button>`
+            )
+            .join("");
+          recEl.querySelectorAll(".slot-chip").forEach((chip) => {
+            chip.addEventListener("click", () => {
+              openCourseModal({ mode: "create", date: dateStr, startTime: chip.dataset.start });
+            });
           });
-        });
-      }
-    } catch {
-      recEl.innerHTML = "";
-    }
+        }
+      })
+      .catch(() => {
+        if (state.selectedDate === dateStr) recEl.innerHTML = "";
+      });
   }
 
   // -------------------- Render: Week View --------------------
