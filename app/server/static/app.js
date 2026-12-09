@@ -342,13 +342,21 @@
           const ok = gap >= minGap;
           const label =
             gap < 0
-              ? `⚠ 时间重叠 ${Math.abs(gap)} 分钟`
+              ? `⚠ 冲突 ${Math.abs(gap)} 分钟`
               : ok
                 ? `✓ 课间空档 ${gap} 分钟`
                 : `⚠ 空档不足：仅 ${gap} 分钟（需 ≥ ${minGap} 分钟）`;
           parts.push(`<div class="gap-indicator ${ok ? "ok" : "bad"}">${label}</div>`);
         }
-        const typeLabel = c.type === "weekly" ? "周期课" : c.type === "rescheduled" ? "临时调课" : "单次排课";
+        const isDatedWeekly = Boolean(c.effective_from || c.effective_until);
+        const typeLabel =
+          c.type === "weekly"
+            ? isDatedWeekly
+              ? "周期课·阶段"
+              : "周期课·长期"
+            : c.type === "rescheduled"
+              ? "临时调课"
+              : "单次排课";
         const meta = [c.location, c.note].filter(Boolean).join(" · ");
         parts.push(`
           <div class="course-card" style="border-left-color:${c.color};background:${c.bg}">
