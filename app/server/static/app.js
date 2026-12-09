@@ -246,6 +246,9 @@
         grid.querySelectorAll(".day-cell.selected").forEach((el) => el.classList.remove("selected"));
         cell.classList.add("selected");
         await renderDayDrawer(d);
+        if (window.innerWidth <= 1024) {
+          document.getElementById("dayDrawer")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
       });
     });
   }

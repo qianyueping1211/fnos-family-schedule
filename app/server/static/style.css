@@ -700,6 +700,10 @@ body {
 
 .week-time-col {
   border-right: 1px solid var(--border);
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--surface);
 }
 
 .week-hour-label {
@@ -1058,6 +1062,7 @@ select:focus {
 @media (max-width: 1024px) {
   .month-layout {
     grid-template-columns: 1fr;
+    gap: 14px;
   }
   .day-drawer {
     position: static;
@@ -1068,27 +1073,173 @@ select:focus {
   .main-area {
     padding: 14px 12px 32px;
   }
-  .day-cell {
-    min-height: 88px;
-    padding: 5px 3px;
+}
+
+@media (max-width: 768px) {
+  body {
+    -webkit-tap-highlight-color: transparent;
   }
+
+  .top-bar {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .brand h1 {
+    font-size: 16px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  /* Native-style fixed bottom navigation bar on mobile */
+  .nav-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    border-radius: 0;
+    border: none;
+    border-top: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(10px);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.06);
+  }
+
+  .nav-tab {
+    padding: 9px 4px;
+    font-size: 13px;
+    text-align: center;
+    border-radius: 8px;
+  }
+
+  .main-area {
+    padding: 12px 10px calc(80px + env(safe-area-inset-bottom));
+  }
+
+  .calendar-toolbar {
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .toolbar-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .toolbar-nav h2 {
+    font-size: 17px;
+    min-width: auto;
+  }
+
+  .toolbar-legend {
+    width: 100%;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .weekday-header > div {
+    padding: 7px 2px;
+    font-size: 12px;
+  }
+
+  .day-cell {
+    min-height: 78px;
+    padding: 4px 2px 4px;
+    gap: 3px;
+  }
+
+  .day-cell-top {
+    gap: 2px;
+  }
+
+  .holiday-tag {
+    font-size: 9px;
+    padding: 1px 2px;
+  }
+
   .day-num {
     font-size: 15px;
   }
+
+  .lunar-label {
+    font-size: 9px;
+    max-width: 22px;
+  }
+
   .shift-pill {
     font-size: 11px;
-    padding: 2px;
+    padding: 2px 1px;
+    border-radius: 3px;
   }
-}
 
-@media (max-width: 600px) {
+  .shift-override-dot {
+    display: none;
+  }
+
+  .course-mini {
+    padding: 1px 3px;
+    font-size: 10px;
+    border-left-width: 2px;
+    gap: 2px;
+  }
+
+  .course-mini-time {
+    display: none;
+  }
+
+  .day-drawer {
+    padding: 14px;
+  }
+
+  .shift-choice {
+    padding: 9px 4px;
+    font-size: 13px;
+  }
+
+  .slot-chip {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+
+  .week-card {
+    -webkit-overflow-scrolling: touch;
+  }
+
   .form-row {
     grid-template-columns: 1fr;
   }
+
   .settings-grid {
     grid-template-columns: 1fr;
   }
-  .brand-sub {
-    display: none;
+
+  /* Prevent iOS Safari zoom on input focus */
+  input[type="text"],
+  input[type="date"],
+  input[type="time"],
+  input[type="number"],
+  select {
+    font-size: 16px;
+    padding: 10px;
+  }
+
+  /* Bottom-sheet modal on mobile */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal {
+    max-width: 100%;
+    border-radius: 16px 16px 0 0;
+    max-height: 88vh;
+    padding-bottom: env(safe-area-inset-bottom);
   }
 }
