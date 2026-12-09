@@ -24,7 +24,7 @@
       <nav class="nav-tabs" role="tablist">
         <button class="nav-tab active" data-view="month">月历视图</button>
         <button class="nav-tab" data-view="week">周历视图</button>
-        <button class="nav-tab" data-view="weekly">固定课表</button>
+        <button class="nav-tab" data-view="weekly">周期课表</button>
         <button class="nav-tab" data-view="settings">排班与规则</button>
       </nav>
 
@@ -121,10 +121,10 @@
       <section class="view-panel" id="view-weekly">
         <div class="panel-header">
           <div>
-            <h2>每周固定课表</h2>
-            <p class="hint-text">设置每周固定循环的语文、数学、英语课，系统自动展开到日历并校验冲突与 30 分钟课间空档。</p>
+            <h2>每周周期课表</h2>
+            <p class="hint-text">设置每周周期循环的语文、数学、英语课，系统自动展开到日历并在冲突时显著提醒。</p>
           </div>
-          <button class="btn btn-primary" id="btnAddWeeklyRule">+ 添加固定课</button>
+          <button class="btn btn-primary" id="btnAddWeeklyRule">+ 添加周期课</button>
         </div>
         <div class="weekly-rules-grid" id="weeklyRulesList"></div>
       </section>
@@ -291,7 +291,7 @@
   <div class="modal-backdrop hidden" id="weeklyModal">
     <div class="modal">
       <div class="modal-header">
-        <h3 id="weeklyModalTitle">添加每周固定课</h3>
+        <h3 id="weeklyModalTitle">添加每周周期课</h3>
         <button class="btn-close" data-close="weeklyModal">×</button>
       </div>
       <form id="weeklyForm" class="modal-body">
@@ -361,7 +361,7 @@
 
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close="weeklyModal">取消</button>
-          <button type="submit" class="btn btn-primary">保存固定课</button>
+          <button type="submit" class="btn btn-primary">保存周期课</button>
         </div>
       </form>
     </div>

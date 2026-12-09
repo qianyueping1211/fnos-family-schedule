@@ -339,7 +339,7 @@
                 : `⚠ 空档不足：仅 ${gap} 分钟（需 ≥ ${minGap} 分钟）`;
           parts.push(`<div class="gap-indicator ${ok ? "ok" : "bad"}">${label}</div>`);
         }
-        const typeLabel = c.type === "weekly" ? "每周固定" : c.type === "rescheduled" ? "临时调课" : "单次排课";
+        const typeLabel = c.type === "weekly" ? "周期课" : c.type === "rescheduled" ? "临时调课" : "单次排课";
         const meta = [c.location, c.note].filter(Boolean).join(" · ");
         parts.push(`
           <div class="course-card" style="border-left-color:${c.color};background:${c.bg}">
@@ -378,7 +378,7 @@
             showToast("已删除课程", "success");
             await loadMonthView();
           } else if (action === "cancel-weekly") {
-            if (!confirm(`确定仅取消 ${dateStr} 这一天的固定课程吗？（不影响其他周）`)) return;
+            if (!confirm(`确定仅取消 ${dateStr} 这一天的周期课程吗？（不影响其他周）`)) return;
             await api(`/api/weekly-rules/${btn.dataset.rule}/cancel`, {
               method: "POST",
               body: JSON.stringify({ date: dateStr })
@@ -511,13 +511,13 @@
   function renderWeeklyRules() {
     const container = document.getElementById("weeklyRulesList");
     if (!state.weeklyRules.length) {
-      container.innerHTML = `<div class="empty-state">尚未添加每周固定课，点击右上角「+ 添加固定课」开始设置。</div>`;
+      container.innerHTML = `<div class="empty-state">尚未添加每周周期课，点击右上角「+ 添加周期课」开始设置。</div>`;
       return;
     }
 
     const conflictRulesCount = state.weeklyRules.filter((r) => r.has_conflict).length;
     const summaryBanner = conflictRulesCount
-      ? `<div class="conflict-banner weekly-summary-banner"><strong>⚠ 课程冲突提醒：</strong>当前有 ${conflictRulesCount} 条启用中的固定课存在时间重叠或课间空档不足，请核对下方标红卡片。</div>`
+      ? `<div class="conflict-banner weekly-summary-banner"><strong>⚠ 课程冲突提醒：</strong>当前有 ${conflictRulesCount} 条启用中的周期课存在时间重叠或课间空档不足，请核对下方标红卡片。</div>`
       : "";
 
     container.innerHTML =
@@ -567,15 +567,15 @@
               method: "PUT",
               body: JSON.stringify({ active: !rule.active })
             });
-            showToast(rule.active ? "已停用固定课" : "已启用固定课", "success");
+            showToast(rule.active ? "已停用周期课" : "已启用周期课", "success");
             await loadWeeklyRules();
           } catch (err) {
             showToast(err.message, "error");
           }
         } else if (action === "delete") {
-          if (!confirm("确定删除这条每周固定课规则吗？")) return;
+          if (!confirm("确定删除这条每周周期课规则吗？")) return;
           await api(`/api/weekly-rules/${id}`, { method: "DELETE" });
-          showToast("已删除固定课", "success");
+          showToast("已删除周期课", "success");
           await loadWeeklyRules();
         }
       });
@@ -777,7 +777,7 @@
     const quickBtns = document.getElementById("weekdayQuickBtns");
 
     if (rule) {
-      document.getElementById("weeklyModalTitle").textContent = "编辑每周固定课";
+      document.getElementById("weeklyModalTitle").textContent = "编辑每周周期课";
       document.getElementById("weeklyEditId").value = String(rule.id);
       quickBtns.classList.add("hidden");
       setSelectedWeekdays([rule.weekday]);
@@ -788,7 +788,7 @@
       document.getElementById("weeklyLocation").value = rule.location || "";
       document.getElementById("weeklyNote").value = rule.note || "";
     } else {
-      document.getElementById("weeklyModalTitle").textContent = "添加每周固定课";
+      document.getElementById("weeklyModalTitle").textContent = "添加每周周期课";
       document.getElementById("weeklyEditId").value = "";
       quickBtns.classList.remove("hidden");
       setSelectedWeekdays([6]);
@@ -1000,9 +1000,9 @@
             body: JSON.stringify({ ...baseBody, weekday: weekdays[0] })
           });
           if (res.warnings?.length) {
-            showToast("固定课已更新（存在时间重叠/空档不足，已在页面提醒）", "error");
+            showToast("周期课已更新（存在时间重叠/空档不足，已在页面提醒）", "error");
           } else {
-            showToast("固定课已更新", "success");
+            showToast("周期课已更新", "success");
           }
         } else {
           const res = await api("/api/weekly-rules", {
@@ -1010,9 +1010,9 @@
             body: JSON.stringify({ ...baseBody, weekdays })
           });
           if (res.warnings?.length) {
-            showToast(`已添加 ${res.count || weekdays.length} 条固定课（存在 ${res.warnings.length} 处冲突，已在页面标红提醒）`, "error");
+            showToast(`已添加 ${res.count || weekdays.length} 条周期课（存在 ${res.warnings.length} 处冲突，已在页面标红提醒）`, "error");
           } else {
-            showToast(`已添加 ${res.count || weekdays.length} 条固定课`, "success");
+            showToast(`已添加 ${res.count || weekdays.length} 条周期课`, "success");
           }
         }
         document.getElementById("weeklyModal").classList.add("hidden");
