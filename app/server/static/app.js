@@ -196,6 +196,17 @@
       .join("");
   }
 
+  function openMobileDrawer() {
+    if (window.innerWidth > 1024) return;
+    document.getElementById("dayDrawer")?.classList.add("mobile-open");
+    document.getElementById("dayDrawerBackdrop")?.classList.remove("hidden");
+  }
+
+  function closeMobileDrawer() {
+    document.getElementById("dayDrawer")?.classList.remove("mobile-open");
+    document.getElementById("dayDrawerBackdrop")?.classList.add("hidden");
+  }
+
   function renderMonthGrid(days) {
     document.getElementById("monthTitle").textContent = `${state.currentYear}年${pad(state.currentMonth)}月`;
     const grid = document.getElementById("monthGrid");
@@ -253,9 +264,7 @@
         grid.querySelectorAll(".day-cell.selected").forEach((el) => el.classList.remove("selected"));
         cell.classList.add("selected");
         await renderDayDrawer(d);
-        if (window.innerWidth <= 1024) {
-          document.getElementById("dayDrawer")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
+        openMobileDrawer();
       });
     });
   }
@@ -848,9 +857,14 @@
   // -------------------- Event Wiring --------------------
 
   function bindEvents() {
+    // Mobile drawer close button & backdrop click
+    document.getElementById("btnCloseDrawer")?.addEventListener("click", closeMobileDrawer);
+    document.getElementById("dayDrawerBackdrop")?.addEventListener("click", closeMobileDrawer);
+
     // View switching
     document.querySelectorAll(".nav-tab").forEach((tab) => {
       tab.addEventListener("click", async () => {
+        closeMobileDrawer();
         state.view = tab.dataset.view;
         document.querySelectorAll(".nav-tab").forEach((t) => t.classList.toggle("active", t === tab));
         document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${state.view}`));

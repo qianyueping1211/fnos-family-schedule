@@ -1198,14 +1198,53 @@ select:focus {
   display: none;
 }
 
+.drawer-backdrop {
+  display: none;
+}
+
 @media (max-width: 1024px) {
   .month-layout {
     grid-template-columns: 1fr;
     gap: 14px;
   }
-  .day-drawer {
-    position: static;
+
+  .mobile-only {
+    display: inline-flex;
   }
+
+  .drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    z-index: 54;
+  }
+
+  .day-drawer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: 55;
+    max-height: 82vh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    border: none;
+    box-shadow: 0 -8px 30px rgba(15, 23, 42, 0.22);
+    padding: 16px 16px calc(20px + env(safe-area-inset-bottom));
+    transform: translateY(105%);
+    transition: transform 0.22s ease;
+    pointer-events: none;
+    visibility: hidden;
+  }
+
+  .day-drawer.mobile-open {
+    transform: translateY(0);
+    pointer-events: auto;
+    visibility: visible;
+  }
+
   .top-bar {
     padding: 10px 14px;
   }
@@ -1334,7 +1373,7 @@ select:focus {
   }
 
   .day-drawer {
-    padding: 14px;
+    padding: 16px 14px calc(20px + env(safe-area-inset-bottom));
   }
 
   .shift-choice {
