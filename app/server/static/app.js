@@ -508,6 +508,16 @@
 
   // -------------------- Render: Weekly Rules --------------------
 
+  function formatWeekdaysLabel(wds) {
+    const arr = Array.isArray(wds) && wds.length ? [...new Set(wds.map(Number))] : [];
+    if (arr.length === 7) return "每天";
+    const sorted = arr.sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b));
+    const key = sorted.join(",");
+    if (key === "1,2,3,4,5") return "工作日（周一至周五）";
+    if (key === "6,0") return "周末（周六、周日）";
+    return sorted.map((w) => WEEKDAY_NAMES[w]).join("、");
+  }
+
   function renderWeeklyRules() {
     const container = document.getElementById("weeklyRulesList");
     if (!state.weeklyRules.length) {
@@ -537,7 +547,7 @@
             <div class="rule-card ${r.active ? "" : "inactive"} ${r.has_conflict ? "has-conflict" : ""}" style="border-left-color:${r.color}">
               <div class="course-card-top">
                 <div class="course-card-title" style="color:${r.color}">
-                  <span>${WEEKDAY_NAMES[r.weekday]} · ${escapeHtml(r.subject_name)}</span>
+                  <span>${escapeHtml(formatWeekdaysLabel(r.weekdays || [r.weekday]))} · ${escapeHtml(r.subject_name)}</span>
                 </div>
                 <span class="badge-muted">${r.has_conflict ? "⚠ 冲突" : r.active ? "启用中" : "已停用"}</span>
               </div>
@@ -779,8 +789,8 @@
     if (rule) {
       document.getElementById("weeklyModalTitle").textContent = "编辑每周周期课";
       document.getElementById("weeklyEditId").value = String(rule.id);
-      quickBtns.classList.add("hidden");
-      setSelectedWeekdays([rule.weekday]);
+      quickBtns.classList.remove("hidden");
+      setSelectedWeekdays(rule.weekdays && rule.weekdays.length ? rule.weekdays : [rule.weekday]);
       document.getElementById("weeklyStart").value = rule.start_time;
       document.getElementById("weeklyDuration").value = String(rule.duration_min);
       document.getElementById("weeklyFrom").value = rule.effective_from || "";
@@ -953,15 +963,10 @@
       }
     });
 
-    // Weekday multi-select chips & quick presets
+    // Weekday multi-select chips & quick presets (works for both create and edit)
     document.querySelectorAll("#weeklyWeekdayPicker .wd-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
-        const isEdit = Boolean(document.getElementById("weeklyEditId").value);
-        if (isEdit) {
-          setSelectedWeekdays([Number(chip.dataset.wd)]);
-        } else {
-          chip.classList.toggle("active");
-        }
+        chip.classList.toggle("active");
       });
     });
     document.querySelectorAll("#weekdayQuickBtns button[data-wd-preset]").forEach((btn) => {
@@ -997,7 +1002,7 @@
         if (editId) {
           const res = await api(`/api/weekly-rules/${editId}`, {
             method: "PUT",
-            body: JSON.stringify({ ...baseBody, weekday: weekdays[0] })
+            body: JSON.stringify({ ...baseBody, weekdays })
           });
           if (res.warnings?.length) {
             showToast("周期课已更新（存在时间重叠/空档不足，已在页面提醒）", "error");
@@ -1010,9 +1015,9 @@
             body: JSON.stringify({ ...baseBody, weekdays })
           });
           if (res.warnings?.length) {
-            showToast(`已添加 ${res.count || weekdays.length} 条周期课（存在 ${res.warnings.length} 处冲突，已在页面标红提醒）`, "error");
+            showToast("周期课已添加（存在时间重叠/空档不足，已在页面标红提醒）", "error");
           } else {
-            showToast(`已添加 ${res.count || weekdays.length} 条周期课`, "success");
+            showToast("周期课已添加", "success");
           }
         }
         document.getElementById("weeklyModal").classList.add("hidden");

@@ -144,7 +144,7 @@ class TestScheduleEngine(unittest.TestCase):
         self.assertEqual(len(self.db.get_courses_for_date("2027-01-16")), 0)
 
     def test_weekly_rule_select_all_and_atomic_conflict(self):
-        # Select all 7 weekdays for a winter camp course (2027-01-20 ~ 2027-01-26)
+        # Select all 7 weekdays -> stored as ONE single rule record!
         res, conflict = self.db.create_weekly_rule(
             {
                 "weekdays": [0, 1, 2, 3, 4, 5, 6],
@@ -156,13 +156,14 @@ class TestScheduleEngine(unittest.TestCase):
             }
         )
         self.assertIsNone(conflict)
-        self.assertEqual(res["count"], 7)
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(len(self.db.get_weekly_rules()), 1)
 
         cal = self.db.get_calendar_range("2027-01-20", "2027-01-26")
         for day in cal["days"]:
             self.assertEqual(len(day["courses"]), 1, f"Expected 1 course on {day['date']}")
 
-        # Adding overlapping weekly rules is ALLOWED and surfaced as warnings & page conflict markers
+        # Adding overlapping weekly rule is ALLOWED, stored as 1 more rule, and surfaced as warnings
         res2, conflict2 = self.db.create_weekly_rule(
             {
                 "weekdays": [1, 2, 3],
@@ -174,11 +175,11 @@ class TestScheduleEngine(unittest.TestCase):
             }
         )
         self.assertIsNone(conflict2)
-        self.assertEqual(res2["count"], 3)
+        self.assertEqual(res2["count"], 1)
         self.assertEqual(len(res2["warnings"]), 3)
-        self.assertEqual(len(self.db.get_weekly_rules()), 10)
+        self.assertEqual(len(self.db.get_weekly_rules()), 2)
         conflicting_rules = [r for r in self.db.get_weekly_rules() if r["has_conflict"]]
-        self.assertGreaterEqual(len(conflicting_rules), 6)
+        self.assertEqual(len(conflicting_rules), 2)
 
         cal2 = self.db.get_calendar_range("2027-01-20", "2027-01-26")
         conflict_days = [d for d in cal2["days"] if d["has_conflict"]]

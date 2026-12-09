@@ -58,6 +58,23 @@ def date_to_sunday_weekday(d: date) -> int:
     return (d.weekday() + 1) % 7
 
 
+def parse_rule_weekdays(row: Any) -> List[int]:
+    raw = ""
+    try:
+        raw = row["weekdays"] or ""
+    except (KeyError, IndexError, TypeError):
+        raw = ""
+    if raw:
+        vals = sorted(set(int(x) for x in str(raw).split(",") if x.strip().isdigit()))
+        if vals:
+            return vals
+    return [int(row["weekday"])]
+
+
+def format_weekdays_csv(weekdays: List[int]) -> str:
+    return ",".join(str(w) for w in sorted(set(int(w) for w in weekdays)))
+
+
 class ScheduleDB:
     def __init__(self, db_path: str):
         self.db_path = db_path
@@ -106,6 +123,7 @@ class ScheduleDB:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     subject_id TEXT NOT NULL,
                     weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+                    weekdays TEXT NOT NULL DEFAULT '',
                     start_time TEXT NOT NULL,
                     duration_min INTEGER NOT NULL DEFAULT 150,
                     effective_from TEXT,
@@ -134,6 +152,12 @@ class ScheduleDB:
                 CREATE INDEX IF NOT EXISTS idx_instances_source ON course_instances(source_rule_id, source_date);
                 """
             )
+            # Migrate existing weekly_rules table if missing weekdays column
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(weekly_rules)").fetchall()]
+            if "weekdays" not in cols:
+                conn.execute("ALTER TABLE weekly_rules ADD COLUMN weekdays TEXT NOT NULL DEFAULT ''")
+            conn.execute("UPDATE weekly_rules SET weekdays = CAST(weekday AS TEXT) WHERE weekdays = '' OR weekdays IS NULL")
+
             # Seed default settings if missing
             for k, v in DEFAULT_SETTINGS.items():
                 conn.execute(
@@ -312,8 +336,7 @@ class ScheduleDB:
 
         with self._connect() as conn:
             rules = conn.execute(
-                "SELECT * FROM weekly_rules WHERE active = 1 AND weekday = ?",
-                (wd,),
+                "SELECT * FROM weekly_rules WHERE active = 1",
             ).fetchall()
             instances = conn.execute(
                 "SELECT * FROM course_instances WHERE date = ? OR source_date = ?",
@@ -329,6 +352,8 @@ class ScheduleDB:
         items: List[Dict[str, Any]] = []
 
         for r in rules:
+            if wd not in parse_rule_weekdays(r):
+                continue
             if exclude_rule_id is not None and r["id"] == exclude_rule_id:
                 continue
             if r["id"] in suppressed_rule_ids:
@@ -722,13 +747,16 @@ class ScheduleDB:
 
     def get_weekly_rules(self) -> List[Dict[str, Any]]:
         subjects = {s["id"]: s for s in self.get_subjects()}
+        weekday_names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM weekly_rules ORDER BY weekday ASC, start_time ASC"
+                "SELECT * FROM weekly_rules ORDER BY id DESC"
             ).fetchall()
         out = []
         for r in rows:
             d = dict(r)
+            wds = parse_rule_weekdays(r)
+            d["weekdays"] = wds
             start_min = parse_time_to_min(d["start_time"])
             d["end_time"] = format_min_to_time(start_min + int(d["duration_min"]))
             subj = subjects.get(d["subject_id"], {"name": d["subject_id"], "color": "#475569", "bg": "#f1f5f9", "border": "#cbd5e1"})
@@ -738,16 +766,21 @@ class ScheduleDB:
             d["border"] = subj["border"]
             d["active"] = bool(d["active"])
             if d["active"]:
-                conflicts = self._check_weekly_rule_conflicts(
-                    d["weekday"],
-                    start_min,
-                    int(d["duration_min"]),
-                    d["effective_from"],
-                    d["effective_until"],
-                    exclude_rule_id=d["id"],
-                )
-                d["has_conflict"] = len(conflicts) > 0
-                d["conflict_messages"] = [c["message"] for c in conflicts]
+                msgs = []
+                for wd in wds:
+                    conflicts = self._check_weekly_rule_conflicts(
+                        wd,
+                        start_min,
+                        int(d["duration_min"]),
+                        d["effective_from"],
+                        d["effective_until"],
+                        exclude_rule_id=d["id"],
+                    )
+                    for c in conflicts:
+                        prefix = f"{weekday_names[wd]}：" if len(wds) > 1 else ""
+                        msgs.append(f"{prefix}{c['message']}")
+                d["has_conflict"] = len(msgs) > 0
+                d["conflict_messages"] = msgs
             else:
                 d["has_conflict"] = False
                 d["conflict_messages"] = []
@@ -769,13 +802,14 @@ class ScheduleDB:
 
         with self._connect() as conn:
             rules = conn.execute(
-                "SELECT * FROM weekly_rules WHERE active = 1 AND weekday = ?",
-                (weekday,),
+                "SELECT * FROM weekly_rules WHERE active = 1",
             ).fetchall()
 
         existing = []
         for r in rules:
             if exclude_rule_id is not None and r["id"] == exclude_rule_id:
+                continue
+            if weekday not in parse_rule_weekdays(r):
                 continue
             # Check if effective date ranges overlap
             r_from = r["effective_from"] or "0001-01-01"
@@ -840,34 +874,45 @@ class ScheduleDB:
                     c_copy["message"] = f"{weekday_names[wd]}：{c['message']}"
                     warnings.append(c_copy)
 
-        created_ids = []
         with self._connect() as conn:
-            for wd in weekdays:
-                cur = conn.execute(
-                    "INSERT INTO weekly_rules (subject_id, weekday, start_time, duration_min, effective_from, effective_until, location, note, active) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        subject_id,
-                        wd,
-                        format_min_to_time(start_min),
-                        duration_min,
-                        eff_from,
-                        eff_until,
-                        str(data.get("location", "")).strip(),
-                        str(data.get("note", "")).strip(),
-                        active,
-                    ),
-                )
-                created_ids.append(cur.lastrowid)
-        return {"id": created_ids[0], "ids": created_ids, "count": len(created_ids), "warnings": warnings}, None
+            cur = conn.execute(
+                "INSERT INTO weekly_rules (subject_id, weekday, weekdays, start_time, duration_min, effective_from, effective_until, location, note, active) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    subject_id,
+                    weekdays[0],
+                    format_weekdays_csv(weekdays),
+                    format_min_to_time(start_min),
+                    duration_min,
+                    eff_from,
+                    eff_until,
+                    str(data.get("location", "")).strip(),
+                    str(data.get("note", "")).strip(),
+                    active,
+                ),
+            )
+            new_id = cur.lastrowid
+        return {"id": new_id, "weekdays": weekdays, "count": 1, "warnings": warnings}, None
 
     def update_weekly_rule(self, rule_id: int, data: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM weekly_rules WHERE id = ?", (rule_id,)).fetchone()
             if not row:
-                raise KeyError("固定课表规则不存在")
+                raise KeyError("周期课表规则不存在")
 
-        weekday = int(data.get("weekday", row["weekday"]))
+        raw_weekdays = data.get("weekdays")
+        if raw_weekdays is not None:
+            if not isinstance(raw_weekdays, list) or len(raw_weekdays) == 0:
+                raise ValueError("请至少选择一个星期")
+            weekdays = sorted(set(int(w) for w in raw_weekdays))
+        elif "weekday" in data:
+            weekdays = [int(data["weekday"])]
+        else:
+            weekdays = parse_rule_weekdays(row)
+        for wd in weekdays:
+            if not (0 <= wd <= 6):
+                raise ValueError("星期必须在 0-6 之间")
+
         subject_id = str(data.get("subject_id", row["subject_id"])).strip()
         start_time = str(data.get("start_time", row["start_time"])).strip()
         start_min = parse_time_to_min(start_time)
@@ -880,19 +925,27 @@ class ScheduleDB:
         eff_until = eff_until.strip() if isinstance(eff_until, str) and eff_until.strip() else None
         active = 1 if data.get("active", bool(row["active"])) else 0
 
+        weekday_names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
         warnings = []
         if active:
-            warnings = self._check_weekly_rule_conflicts(
-                weekday, start_min, duration_min, eff_from, eff_until, exclude_rule_id=rule_id
-            )
+            for wd in weekdays:
+                conflicts = self._check_weekly_rule_conflicts(
+                    wd, start_min, duration_min, eff_from, eff_until, exclude_rule_id=rule_id
+                )
+                for c in conflicts:
+                    c_copy = dict(c)
+                    c_copy["weekday"] = wd
+                    c_copy["message"] = f"{weekday_names[wd]}：{c['message']}"
+                    warnings.append(c_copy)
 
         with self._connect() as conn:
             conn.execute(
-                "UPDATE weekly_rules SET subject_id = ?, weekday = ?, start_time = ?, duration_min = ?, "
+                "UPDATE weekly_rules SET subject_id = ?, weekday = ?, weekdays = ?, start_time = ?, duration_min = ?, "
                 "effective_from = ?, effective_until = ?, location = ?, note = ?, active = ? WHERE id = ?",
                 (
                     subject_id,
-                    weekday,
+                    weekdays[0],
+                    format_weekdays_csv(weekdays),
                     format_min_to_time(start_min),
                     duration_min,
                     eff_from,
@@ -904,7 +957,7 @@ class ScheduleDB:
                 ),
             )
             conn.commit()
-        return {"id": rule_id, "warnings": warnings}, None
+        return {"id": rule_id, "weekdays": weekdays, "warnings": warnings}, None
 
     def delete_weekly_rule(self, rule_id: int) -> None:
         with self._connect() as conn:
@@ -961,13 +1014,24 @@ class ScheduleDB:
                 )
 
             for r in payload.get("weekly_rules", []):
+                wds = r.get("weekdays")
+                if isinstance(wds, list) and wds:
+                    wds_csv = format_weekdays_csv(wds)
+                    first_wd = int(wds[0])
+                elif isinstance(wds, str) and wds.strip():
+                    wds_csv = wds.strip()
+                    first_wd = int(wds_csv.split(",")[0])
+                else:
+                    first_wd = int(r["weekday"])
+                    wds_csv = str(first_wd)
                 conn.execute(
-                    "INSERT INTO weekly_rules (id, subject_id, weekday, start_time, duration_min, effective_from, effective_until, location, note, active) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO weekly_rules (id, subject_id, weekday, weekdays, start_time, duration_min, effective_from, effective_until, location, note, active) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         r.get("id"),
                         r["subject_id"],
-                        r["weekday"],
+                        first_wd,
+                        wds_csv,
                         r["start_time"],
                         r.get("duration_min", 150),
                         r.get("effective_from"),
