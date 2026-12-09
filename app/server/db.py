@@ -158,6 +158,41 @@ class ScheduleDB:
                 conn.execute("ALTER TABLE weekly_rules ADD COLUMN weekdays TEXT NOT NULL DEFAULT ''")
             conn.execute("UPDATE weekly_rules SET weekdays = CAST(weekday AS TEXT) WHERE weekdays = '' OR weekdays IS NULL")
 
+            # Auto-merge legacy split rules (same subject, time, duration, effective range, location, note, active)
+            all_rules = conn.execute("SELECT * FROM weekly_rules ORDER BY id ASC").fetchall()
+            groups: Dict[Tuple[Any, ...], List[Any]] = {}
+            for r in all_rules:
+                key = (
+                    r["subject_id"],
+                    r["start_time"],
+                    r["duration_min"],
+                    r["effective_from"] or "",
+                    r["effective_until"] or "",
+                    r["location"] or "",
+                    r["note"] or "",
+                    int(r["active"]),
+                )
+                groups.setdefault(key, []).append(r)
+            for grp in groups.values():
+                if len(grp) <= 1:
+                    continue
+                keep = grp[0]
+                merged_wds: List[int] = []
+                for r in grp:
+                    merged_wds.extend(parse_rule_weekdays(r))
+                merged_wds = sorted(set(merged_wds))
+                conn.execute(
+                    "UPDATE weekly_rules SET weekday = ?, weekdays = ? WHERE id = ?",
+                    (merged_wds[0], format_weekdays_csv(merged_wds), keep["id"]),
+                )
+                dup_ids = [r["id"] for r in grp[1:]]
+                for did in dup_ids:
+                    conn.execute(
+                        "UPDATE course_instances SET source_rule_id = ? WHERE source_rule_id = ?",
+                        (keep["id"], did),
+                    )
+                    conn.execute("DELETE FROM weekly_rules WHERE id = ?", (did,))
+
             # Seed default settings if missing
             for k, v in DEFAULT_SETTINGS.items():
                 conn.execute(

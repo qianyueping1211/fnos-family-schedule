@@ -186,6 +186,21 @@ class TestScheduleEngine(unittest.TestCase):
         self.assertEqual(len(conflict_days), 3)
         self.assertTrue(all(len(d["conflict_messages"]) > 0 for d in conflict_days))
 
+    def test_auto_merge_legacy_split_rules_on_init(self):
+        # Simulate 7 legacy split rows created by older version
+        with self.db._connect() as conn:
+            for wd in range(7):
+                conn.execute(
+                    "INSERT INTO weekly_rules (subject_id, weekday, weekdays, start_time, duration_min, effective_from, effective_until, location, note, active) "
+                    "VALUES ('chinese', ?, ?, '08:00', 120, '2027-01-25', '2027-02-01', '', '', 1)",
+                    (wd, str(wd)),
+                )
+        # Re-initializing ScheduleDB should automatically collapse the 7 rows into 1
+        db_reloaded = ScheduleDB(self.db_path)
+        rules = db_reloaded.get_weekly_rules()
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["weekdays"], [0, 1, 2, 3, 4, 5, 6])
+
     def test_export_import_roundtrip(self):
         self.db.set_shift_override("2027-01-05", "rest", "调休")
         self.db.create_course_instance({"date": "2027-01-05", "subject_id": "chinese", "start_time": "09:00"})
