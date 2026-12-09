@@ -230,6 +230,7 @@
                  style="background:${c.bg};border-left-color:${c.color};color:${c.color}"
                  title="${escapeHtml(c.subject_name)} ${c.start_time}-${c.end_time}">
               <span class="course-mini-time">${c.start_time}</span>
+              <span class="course-mini-hour">${c.start_time.slice(0, 2)}</span>
               <span>${escapeHtml(c.subject_name)}</span>
             </div>`
           )

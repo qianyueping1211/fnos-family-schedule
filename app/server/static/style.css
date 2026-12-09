@@ -462,6 +462,12 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.course-mini-hour {
+  display: none;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .course-more {
   font-size: 10px;
   color: var(--text-muted);
@@ -1370,6 +1376,10 @@ select:focus {
 
   .course-mini-time {
     display: none;
+  }
+
+  .course-mini-hour {
+    display: inline;
   }
 
   .day-drawer {
