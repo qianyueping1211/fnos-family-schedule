@@ -485,7 +485,7 @@ class ScheduleDB:
                 conflicts.append(
                     {
                         "kind": "overlap",
-                        "message": f"与{_describe_course_label(c)}时间重叠",
+                        "message": f"与{_describe_course_label(c)}冲突",
                         "course": c,
                         "gap_min": 0,
                     }
@@ -607,7 +607,7 @@ class ScheduleDB:
                         courses[i]["has_conflict"] = True
                         courses[i - 1]["has_conflict"] = True
                         conflict_messages.append(
-                            f"{_describe_course_label(courses[i - 1])} 与 {_describe_course_label(courses[i])} 时间重叠"
+                            f"{_describe_course_label(courses[i - 1])} 与 {_describe_course_label(courses[i])} 冲突"
                         )
                     elif gap < min_gap:
                         has_conflict = True
