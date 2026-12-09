@@ -162,7 +162,7 @@ class TestScheduleEngine(unittest.TestCase):
         for day in cal["days"]:
             self.assertEqual(len(day["courses"]), 1, f"Expected 1 course on {day['date']}")
 
-        # Adding another batch that conflicts on one day must fail atomically (no partial inserts)
+        # Adding overlapping weekly rules is ALLOWED and surfaced as warnings & page conflict markers
         res2, conflict2 = self.db.create_weekly_rule(
             {
                 "weekdays": [1, 2, 3],
@@ -173,9 +173,17 @@ class TestScheduleEngine(unittest.TestCase):
                 "effective_until": "2027-01-26",
             }
         )
-        self.assertIsNone(res2)
-        self.assertEqual(len(conflict2["conflicts"]), 3)
-        self.assertEqual(len(self.db.get_weekly_rules()), 7)
+        self.assertIsNone(conflict2)
+        self.assertEqual(res2["count"], 3)
+        self.assertEqual(len(res2["warnings"]), 3)
+        self.assertEqual(len(self.db.get_weekly_rules()), 10)
+        conflicting_rules = [r for r in self.db.get_weekly_rules() if r["has_conflict"]]
+        self.assertGreaterEqual(len(conflicting_rules), 6)
+
+        cal2 = self.db.get_calendar_range("2027-01-20", "2027-01-26")
+        conflict_days = [d for d in cal2["days"] if d["has_conflict"]]
+        self.assertEqual(len(conflict_days), 3)
+        self.assertTrue(all(len(d["conflict_messages"]) > 0 for d in conflict_days))
 
     def test_export_import_roundtrip(self):
         self.db.set_shift_override("2027-01-05", "rest", "调休")

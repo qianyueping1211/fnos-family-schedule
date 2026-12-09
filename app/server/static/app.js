@@ -226,12 +226,13 @@
             : "";
 
         return `
-          <div class="day-cell ${isCurrentMonth ? "" : "other-month"} ${isToday ? "is-today" : ""} ${isSelected ? "selected" : ""}"
+          <div class="day-cell ${isCurrentMonth ? "" : "other-month"} ${isToday ? "is-today" : ""} ${isSelected ? "selected" : ""} ${day.has_conflict ? "has-conflict" : ""}"
                data-date="${day.date}">
             <div class="day-cell-top">
               ${lunar.isHoliday ? '<span class="holiday-tag">假</span>' : ""}
               <span class="day-num">${dayNum}</span>
               <span class="lunar-label ${lunar.isHighlight ? "highlight" : ""}">${escapeHtml(lunar.label)}</span>
+              ${day.has_conflict ? '<span class="conflict-tag" title="当天存在课程重叠或空档不足">冲突</span>' : ""}
             </div>
             <div class="shift-pill" style="background:${day.shift.bg};color:${day.shift.text || "#fff"}">
               <span>${escapeHtml(day.shift.name)}</span>
@@ -315,15 +316,25 @@
       listEl.innerHTML = `<div class="empty-state">当天暂无课程，可点击下方推荐时段快速排课</div>`;
     } else {
       const parts = [];
+      if (day.has_conflict && day.conflict_messages && day.conflict_messages.length) {
+        parts.push(`
+          <div class="conflict-banner">
+            <strong>⚠ 当天课程存在冲突，请及时调整：</strong>
+            <ul>${day.conflict_messages.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
+          </div>
+        `);
+      }
       day.courses.forEach((c, idx) => {
         if (idx > 0) {
           const gap = c.gap_before_min;
           const ok = gap >= minGap;
-          parts.push(
-            `<div class="gap-indicator ${ok ? "ok" : "bad"}">${
-              ok ? `✓ 课间空档 ${gap} 分钟` : `⚠ 空档不足：仅 ${gap} 分钟（需 ≥ ${minGap} 分钟）`
-            }</div>`
-          );
+          const label =
+            gap < 0
+              ? `⚠ 时间重叠 ${Math.abs(gap)} 分钟`
+              : ok
+                ? `✓ 课间空档 ${gap} 分钟`
+                : `⚠ 空档不足：仅 ${gap} 分钟（需 ≥ ${minGap} 分钟）`;
+          parts.push(`<div class="gap-indicator ${ok ? "ok" : "bad"}">${label}</div>`);
         }
         const typeLabel = c.type === "weekly" ? "每周固定" : c.type === "rescheduled" ? "临时调课" : "单次排课";
         const meta = [c.location, c.note].filter(Boolean).join(" · ");
@@ -418,8 +429,8 @@
         const dt = parseDateStr(d.date);
         const isToday = d.date === todayStr;
         return `
-          <div class="week-head-cell ${isToday ? "is-today" : ""}">
-            <div class="week-head-date">${WEEKDAY_NAMES[dt.getDay()]} ${d.date.slice(5)}</div>
+          <div class="week-head-cell ${isToday ? "is-today" : ""} ${d.has_conflict ? "has-conflict" : ""}">
+            <div class="week-head-date">${WEEKDAY_NAMES[dt.getDay()]} ${d.date.slice(5)} ${d.has_conflict ? '<span class="week-conflict-pill">⚠冲突</span>' : ""}</div>
             <div class="shift-pill" style="background:${d.shift.bg};color:${d.shift.text || "#fff"}">
               ${escapeHtml(d.shift.name)}${d.shift.is_override ? ' <span class="shift-override-dot">调</span>' : ""}
             </div>
@@ -435,15 +446,16 @@
     const dayColsHtml = days
       .map((d) => {
         const blocks = d.courses
-          .map((c) => {
+          .map((c, idx) => {
             const top = ((c.start_min - startHour * 60) / 60) * hourHeight;
             const height = Math.max(24, (c.duration_min / 60) * hourHeight);
+            const overlapOffset = c.has_conflict && idx % 2 === 1 ? "left:22px;right:2px;z-index:2;" : "";
             return `
-              <div class="week-course-block"
+              <div class="week-course-block ${c.has_conflict ? "conflict" : ""}"
                    data-date="${d.date}"
                    data-uid="${c.uid}"
-                   style="top:${top}px;height:${height}px;background:${c.bg};border-color:${c.border};border-left-color:${c.color};color:${c.color}">
-                <div class="w-title">${escapeHtml(c.subject_name)}</div>
+                   style="top:${top}px;height:${height}px;${overlapOffset}background:${c.bg};border-color:${c.has_conflict ? "#dc2626" : c.border};border-left-color:${c.color};color:${c.color}">
+                <div class="w-title">${c.has_conflict ? "⚠ " : ""}${escapeHtml(c.subject_name)}</div>
                 <div class="w-time">${c.start_time}-${c.end_time}</div>
                 ${c.location ? `<div class="w-time">${escapeHtml(c.location)}</div>` : ""}
               </div>`;
@@ -500,31 +512,43 @@
       return;
     }
 
-    container.innerHTML = state.weeklyRules
-      .map((r) => {
-        const range =
-          r.effective_from || r.effective_until
-            ? `生效期：${r.effective_from || "不限"} ~ ${r.effective_until || "不限"}`
-            : "长期有效";
-        const meta = [r.location, r.note].filter(Boolean).join(" · ");
-        return `
-          <div class="rule-card ${r.active ? "" : "inactive"}" style="border-left-color:${r.color}">
-            <div class="course-card-top">
-              <div class="course-card-title" style="color:${r.color}">
-                <span>${WEEKDAY_NAMES[r.weekday]} · ${escapeHtml(r.subject_name)}</span>
+    const conflictRulesCount = state.weeklyRules.filter((r) => r.has_conflict).length;
+    const summaryBanner = conflictRulesCount
+      ? `<div class="conflict-banner weekly-summary-banner"><strong>⚠ 课程冲突提醒：</strong>当前有 ${conflictRulesCount} 条启用中的固定课存在时间重叠或课间空档不足，请核对下方标红卡片。</div>`
+      : "";
+
+    container.innerHTML =
+      summaryBanner +
+      state.weeklyRules
+        .map((r) => {
+          const range =
+            r.effective_from || r.effective_until
+              ? `生效期：${r.effective_from || "不限"} ~ ${r.effective_until || "不限"}`
+              : "长期有效";
+          const meta = [r.location, r.note].filter(Boolean).join(" · ");
+          const conflictHtml =
+            r.has_conflict && r.conflict_messages?.length
+              ? `<div class="rule-conflict-note">${r.conflict_messages.map((m) => `<div>⚠ ${escapeHtml(m)}</div>`).join("")}</div>`
+              : "";
+          return `
+            <div class="rule-card ${r.active ? "" : "inactive"} ${r.has_conflict ? "has-conflict" : ""}" style="border-left-color:${r.color}">
+              <div class="course-card-top">
+                <div class="course-card-title" style="color:${r.color}">
+                  <span>${WEEKDAY_NAMES[r.weekday]} · ${escapeHtml(r.subject_name)}</span>
+                </div>
+                <span class="badge-muted">${r.has_conflict ? "⚠ 冲突" : r.active ? "启用中" : "已停用"}</span>
               </div>
-              <span class="badge-muted">${r.active ? "启用中" : "已停用"}</span>
-            </div>
-            <div class="course-card-time">${r.start_time} - ${r.end_time}（${r.duration_min} 分钟）</div>
-            <div class="course-card-meta">${escapeHtml(range)}${meta ? " · " + escapeHtml(meta) : ""}</div>
-            <div class="course-card-actions">
-              <button class="btn btn-ghost btn-xs" data-rule-action="edit" data-id="${r.id}">编辑</button>
-              <button class="btn btn-ghost btn-xs" data-rule-action="toggle" data-id="${r.id}">${r.active ? "停用" : "启用"}</button>
-              <button class="btn btn-danger-ghost btn-xs" data-rule-action="delete" data-id="${r.id}">删除</button>
-            </div>
-          </div>`;
-      })
-      .join("");
+              <div class="course-card-time">${r.start_time} - ${r.end_time}（${r.duration_min} 分钟）</div>
+              <div class="course-card-meta">${escapeHtml(range)}${meta ? " · " + escapeHtml(meta) : ""}</div>
+              ${conflictHtml}
+              <div class="course-card-actions">
+                <button class="btn btn-ghost btn-xs" data-rule-action="edit" data-id="${r.id}">编辑</button>
+                <button class="btn btn-ghost btn-xs" data-rule-action="toggle" data-id="${r.id}">${r.active ? "停用" : "启用"}</button>
+                <button class="btn btn-danger-ghost btn-xs" data-rule-action="delete" data-id="${r.id}">删除</button>
+              </div>
+            </div>`;
+        })
+        .join("");
 
     container.querySelectorAll("button[data-rule-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -968,17 +992,25 @@
       };
       try {
         if (editId) {
-          await api(`/api/weekly-rules/${editId}`, {
+          const res = await api(`/api/weekly-rules/${editId}`, {
             method: "PUT",
             body: JSON.stringify({ ...baseBody, weekday: weekdays[0] })
           });
-          showToast("固定课已更新", "success");
+          if (res.warnings?.length) {
+            showToast("固定课已更新（存在时间重叠/空档不足，已在页面提醒）", "error");
+          } else {
+            showToast("固定课已更新", "success");
+          }
         } else {
           const res = await api("/api/weekly-rules", {
             method: "POST",
             body: JSON.stringify({ ...baseBody, weekdays })
           });
-          showToast(`已添加 ${res.count || weekdays.length} 条固定课`, "success");
+          if (res.warnings?.length) {
+            showToast(`已添加 ${res.count || weekdays.length} 条固定课（存在 ${res.warnings.length} 处冲突，已在页面标红提醒）`, "error");
+          } else {
+            showToast(`已添加 ${res.count || weekdays.length} 条固定课`, "success");
+          }
         }
         document.getElementById("weeklyModal").classList.add("hidden");
         await loadWeeklyRules();

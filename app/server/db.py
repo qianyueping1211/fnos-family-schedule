@@ -521,18 +521,30 @@ class ScheduleDB:
             ds = cur.strftime("%Y-%m-%d")
             shift = self.compute_shift_for_date(cur, settings, overrides)
             courses = self.get_courses_for_date(ds)
-            # Annotate gaps between consecutive courses
+            # Annotate gaps & overlaps between courses on this day
             has_conflict = False
+            conflict_messages: List[str] = []
             for i in range(len(courses)):
                 courses[i]["gap_before_min"] = None
                 courses[i]["has_conflict"] = False
                 if i > 0:
                     gap = courses[i]["start_min"] - courses[i - 1]["end_min"]
                     courses[i]["gap_before_min"] = gap
-                    if gap < min_gap:
+                    if gap < 0:
                         has_conflict = True
                         courses[i]["has_conflict"] = True
                         courses[i - 1]["has_conflict"] = True
+                        conflict_messages.append(
+                            f"「{courses[i - 1]['subject_name']}」({courses[i - 1]['start_time']}-{courses[i - 1]['end_time']}) "
+                            f"与「{courses[i]['subject_name']}」({courses[i]['start_time']}-{courses[i]['end_time']}) 时间重叠"
+                        )
+                    elif gap < min_gap:
+                        has_conflict = True
+                        courses[i]["has_conflict"] = True
+                        courses[i - 1]["has_conflict"] = True
+                        conflict_messages.append(
+                            f"「{courses[i - 1]['subject_name']}」与「{courses[i]['subject_name']}」课间空档仅 {gap} 分钟（需 ≥ {min_gap} 分钟）"
+                        )
             days.append(
                 {
                     "date": ds,
@@ -540,6 +552,7 @@ class ScheduleDB:
                     "shift": shift,
                     "courses": courses,
                     "has_conflict": has_conflict,
+                    "conflict_messages": conflict_messages,
                 }
             )
             cur += timedelta(days=1)
@@ -724,6 +737,20 @@ class ScheduleDB:
             d["bg"] = subj["bg"]
             d["border"] = subj["border"]
             d["active"] = bool(d["active"])
+            if d["active"]:
+                conflicts = self._check_weekly_rule_conflicts(
+                    d["weekday"],
+                    start_min,
+                    int(d["duration_min"]),
+                    d["effective_from"],
+                    d["effective_until"],
+                    exclude_rule_id=d["id"],
+                )
+                d["has_conflict"] = len(conflicts) > 0
+                d["conflict_messages"] = [c["message"] for c in conflicts]
+            else:
+                d["has_conflict"] = False
+                d["conflict_messages"] = []
             out.append(d)
         return out
 
@@ -803,17 +830,15 @@ class ScheduleDB:
         active = 1 if data.get("active", True) else 0
 
         weekday_names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        warnings = []
         if active:
-            all_conflicts = []
             for wd in weekdays:
                 conflicts = self._check_weekly_rule_conflicts(wd, start_min, duration_min, eff_from, eff_until)
                 for c in conflicts:
                     c_copy = dict(c)
                     c_copy["weekday"] = wd
                     c_copy["message"] = f"{weekday_names[wd]}：{c['message']}"
-                    all_conflicts.append(c_copy)
-            if all_conflicts:
-                return None, {"error": "固定课表时间冲突", "conflicts": all_conflicts}
+                    warnings.append(c_copy)
 
         created_ids = []
         with self._connect() as conn:
@@ -834,7 +859,7 @@ class ScheduleDB:
                     ),
                 )
                 created_ids.append(cur.lastrowid)
-        return {"id": created_ids[0], "ids": created_ids, "count": len(created_ids)}, None
+        return {"id": created_ids[0], "ids": created_ids, "count": len(created_ids), "warnings": warnings}, None
 
     def update_weekly_rule(self, rule_id: int, data: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         with self._connect() as conn:
@@ -855,12 +880,11 @@ class ScheduleDB:
         eff_until = eff_until.strip() if isinstance(eff_until, str) and eff_until.strip() else None
         active = 1 if data.get("active", bool(row["active"])) else 0
 
+        warnings = []
         if active:
-            conflicts = self._check_weekly_rule_conflicts(
+            warnings = self._check_weekly_rule_conflicts(
                 weekday, start_min, duration_min, eff_from, eff_until, exclude_rule_id=rule_id
             )
-            if conflicts:
-                return None, {"error": "固定课表时间冲突", "conflicts": conflicts}
 
         with self._connect() as conn:
             conn.execute(
@@ -880,7 +904,7 @@ class ScheduleDB:
                 ),
             )
             conn.commit()
-        return {"id": rule_id}, None
+        return {"id": rule_id, "warnings": warnings}, None
 
     def delete_weekly_rule(self, rule_id: int) -> None:
         with self._connect() as conn:
