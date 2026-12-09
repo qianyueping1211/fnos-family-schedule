@@ -255,6 +255,11 @@ class TestHTTPServerAPI(unittest.TestCase):
         self.assertEqual(st_gw, 200)
         self.assertTrue(data_gw["ok"])
 
+        st_idx, html_idx = self._req("/app/family-schedule/")
+        self.assertEqual(st_idx, 200)
+        self.assertIn("app.js?v=", html_idx)
+        self.assertIn("style.css?v=", html_idx)
+
     def test_unix_socket_empty_client_address_string(self):
         from app import ScheduleRequestHandler
 

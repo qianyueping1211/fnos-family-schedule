@@ -107,6 +107,14 @@ class ScheduleRequestHandler(BaseHTTPRequestHandler):
 
         with open(full_path, "rb") as f:
             data = f.read()
+        if clean == "index.html":
+            html = data.decode("utf-8")
+            html = (
+                html.replace('href="style.css"', f'href="style.css?v={BOOT_VERSION}"')
+                .replace('src="lunar.js"', f'src="lunar.js?v={BOOT_VERSION}"')
+                .replace('src="app.js"', f'src="app.js?v={BOOT_VERSION}"')
+            )
+            data = html.encode("utf-8")
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
