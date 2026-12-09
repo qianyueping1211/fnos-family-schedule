@@ -60,11 +60,10 @@ def date_to_sunday_weekday(d: date) -> int:
 
 
 def _describe_course_label(c: Dict[str, Any]) -> str:
-    """Build a clear human-readable course identifier: 「科目 · 备注」(时间，生效期/长期)."""
+    """Build a concise course identifier: 「科目 · 备注」（生效期/长期有效）."""
     name = c.get("subject_name") or c.get("subject_id") or ""
     extra = (c.get("note") or "").strip() or (c.get("location") or "").strip()
     title = f"「{name} · {extra}」" if extra else f"「{name}」"
-    time_part = f"{c.get('start_time', '')}-{c.get('end_time', '')}"
     eff_from = c.get("effective_from")
     eff_until = c.get("effective_until")
     if eff_from or eff_until:
@@ -75,7 +74,7 @@ def _describe_course_label(c: Dict[str, Any]) -> str:
         scope = "临时调课"
     else:
         scope = "长期有效"
-    return f"{title}({time_part}，{scope})"
+    return f"{title}（{scope}）"
 
 
 def parse_rule_weekdays(row: Any) -> List[int]:
