@@ -475,10 +475,14 @@ class ScheduleDB:
         duration_min: int,
         existing_courses: List[Dict[str, Any]],
         min_gap_min: int,
+        subject_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         end_min = start_min + duration_min
         conflicts = []
         for c in existing_courses:
+            # Same-subject overlap does not count as conflict; only cross-subject conflicts matter
+            if subject_id is not None and c.get("subject_id") == subject_id:
+                continue
             c_start = c["start_min"]
             c_end = c["end_min"]
             if start_min < c_end and c_start < end_min:
@@ -593,28 +597,34 @@ class ScheduleDB:
             ds = cur.strftime("%Y-%m-%d")
             shift = self.compute_shift_for_date(cur, settings, overrides)
             courses = self.get_courses_for_date(ds)
-            # Annotate gaps & overlaps between courses on this day
+            # Annotate gaps & cross-subject conflicts on this day (same-subject does not conflict)
             has_conflict = False
             conflict_messages: List[str] = []
             for i in range(len(courses)):
                 courses[i]["gap_before_min"] = None
                 courses[i]["has_conflict"] = False
                 if i > 0:
-                    gap = courses[i]["start_min"] - courses[i - 1]["end_min"]
-                    courses[i]["gap_before_min"] = gap
+                    courses[i]["gap_before_min"] = courses[i]["start_min"] - courses[i - 1]["end_min"]
+
+            for a in range(len(courses)):
+                for b in range(a + 1, len(courses)):
+                    ca, cb = courses[a], courses[b]
+                    if ca["subject_id"] == cb["subject_id"]:
+                        continue
+                    gap = cb["start_min"] - ca["end_min"]
                     if gap < 0:
                         has_conflict = True
-                        courses[i]["has_conflict"] = True
-                        courses[i - 1]["has_conflict"] = True
+                        ca["has_conflict"] = True
+                        cb["has_conflict"] = True
                         conflict_messages.append(
-                            f"{_describe_course_label(courses[i - 1])} 与 {_describe_course_label(courses[i])} 冲突"
+                            f"{_describe_course_label(ca)} 与 {_describe_course_label(cb)} 冲突"
                         )
                     elif gap < min_gap:
                         has_conflict = True
-                        courses[i]["has_conflict"] = True
-                        courses[i - 1]["has_conflict"] = True
+                        ca["has_conflict"] = True
+                        cb["has_conflict"] = True
                         conflict_messages.append(
-                            f"{_describe_course_label(courses[i - 1])} 与 {_describe_course_label(courses[i])} 课间空档仅 {gap} 分钟（需 ≥ {min_gap} 分钟）"
+                            f"{_describe_course_label(ca)} 与 {_describe_course_label(cb)} 课间空档仅 {gap} 分钟（需 ≥ {min_gap} 分钟）"
                         )
             days.append(
                 {
@@ -650,7 +660,7 @@ class ScheduleDB:
             raise ValueError("课程时长不合法或跨过当天 24:00")
 
         existing = self.get_courses_for_date(date_str)
-        conflicts = self.check_conflict_on_list(start_min, duration_min, existing, int(settings["min_gap_min"]))
+        conflicts = self.check_conflict_on_list(start_min, duration_min, existing, int(settings["min_gap_min"]), subject_id=subject_id)
         if conflicts:
             rec = self.recommend_slots(date_str, duration_min)
             return None, {"error": "课程时间冲突", "conflicts": conflicts, "recommendations": rec["slots"]}
@@ -691,7 +701,7 @@ class ScheduleDB:
 
         settings = self.get_settings()
         existing = self.get_courses_for_date(date_str, exclude_instance_id=inst_id)
-        conflicts = self.check_conflict_on_list(start_min, duration_min, existing, int(settings["min_gap_min"]))
+        conflicts = self.check_conflict_on_list(start_min, duration_min, existing, int(settings["min_gap_min"]), subject_id=subject_id)
         if conflicts:
             rec = self.recommend_slots(date_str, duration_min, exclude_instance_id=inst_id)
             return None, {"error": "课程时间冲突", "conflicts": conflicts, "recommendations": rec["slots"]}
@@ -754,7 +764,7 @@ class ScheduleDB:
         # If rescheduling on the same day, exclude this weekly rule from conflict check
         exclude_rule = rule_id if target_date == source_date else None
         existing = self.get_courses_for_date(target_date, exclude_rule_id=exclude_rule)
-        conflicts = self.check_conflict_on_list(start_min, dur, existing, int(settings["min_gap_min"]))
+        conflicts = self.check_conflict_on_list(start_min, dur, existing, int(settings["min_gap_min"]), subject_id=rule["subject_id"])
         if conflicts:
             rec = self.recommend_slots(target_date, dur, exclude_rule_id=exclude_rule)
             return None, {"error": "调课目标时间冲突", "conflicts": conflicts, "recommendations": rec["slots"]}
@@ -821,6 +831,7 @@ class ScheduleDB:
                         d["effective_from"],
                         d["effective_until"],
                         exclude_rule_id=d["id"],
+                        subject_id=d["subject_id"],
                     )
                     for c in conflicts:
                         prefix = f"{weekday_names[wd]}：" if len(wds) > 1 else ""
@@ -841,6 +852,7 @@ class ScheduleDB:
         effective_from: Optional[str],
         effective_until: Optional[str],
         exclude_rule_id: Optional[int] = None,
+        subject_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         settings = self.get_settings()
         min_gap = int(settings["min_gap_min"])
@@ -854,6 +866,8 @@ class ScheduleDB:
         existing = []
         for r in rules:
             if exclude_rule_id is not None and r["id"] == exclude_rule_id:
+                continue
+            if subject_id is not None and r["subject_id"] == subject_id:
                 continue
             if weekday not in parse_rule_weekdays(r):
                 continue
@@ -870,6 +884,7 @@ class ScheduleDB:
             existing.append(
                 {
                     "rule_id": r["id"],
+                    "subject_id": r["subject_id"],
                     "subject_name": subj["name"],
                     "start_time": r["start_time"],
                     "end_time": format_min_to_time(e_min),
@@ -881,7 +896,7 @@ class ScheduleDB:
                     "note": r["note"],
                 }
             )
-        return self.check_conflict_on_list(start_min, duration_min, existing, min_gap)
+        return self.check_conflict_on_list(start_min, duration_min, existing, min_gap, subject_id=subject_id)
 
     def create_weekly_rule(self, data: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         raw_weekdays = data.get("weekdays")
@@ -917,7 +932,7 @@ class ScheduleDB:
         warnings = []
         if active:
             for wd in weekdays:
-                conflicts = self._check_weekly_rule_conflicts(wd, start_min, duration_min, eff_from, eff_until)
+                conflicts = self._check_weekly_rule_conflicts(wd, start_min, duration_min, eff_from, eff_until, subject_id=subject_id)
                 for c in conflicts:
                     c_copy = dict(c)
                     c_copy["weekday"] = wd
@@ -980,7 +995,7 @@ class ScheduleDB:
         if active:
             for wd in weekdays:
                 conflicts = self._check_weekly_rule_conflicts(
-                    wd, start_min, duration_min, eff_from, eff_until, exclude_rule_id=rule_id
+                    wd, start_min, duration_min, eff_from, eff_until, exclude_rule_id=rule_id, subject_id=subject_id
                 )
                 for c in conflicts:
                     c_copy = dict(c)

@@ -339,15 +339,19 @@
       }
       day.courses.forEach((c, idx) => {
         if (idx > 0) {
+          const prev = day.courses[idx - 1];
           const gap = c.gap_before_min;
-          const ok = gap >= minGap;
-          const label =
-            gap < 0
-              ? `⚠ 冲突 ${Math.abs(gap)} 分钟`
-              : ok
-                ? `✓ 课间空档 ${gap} 分钟`
-                : `⚠ 空档不足：仅 ${gap} 分钟（需 ≥ ${minGap} 分钟）`;
-          parts.push(`<div class="gap-indicator ${ok ? "ok" : "bad"}">${label}</div>`);
+          const sameSubject = prev.subject_id === c.subject_id;
+          if (!sameSubject || gap >= minGap) {
+            const ok = gap >= minGap;
+            const label =
+              gap < 0
+                ? `⚠ 冲突 ${Math.abs(gap)} 分钟`
+                : ok
+                  ? `✓ 课间空档 ${gap} 分钟`
+                  : `⚠ 空档不足：仅 ${gap} 分钟（需 ≥ ${minGap} 分钟）`;
+            parts.push(`<div class="gap-indicator ${ok ? "ok" : "bad"}">${label}</div>`);
+          }
         }
         const isDatedWeekly = Boolean(c.effective_from || c.effective_until);
         const typeLabel =

@@ -201,6 +201,31 @@ class TestScheduleEngine(unittest.TestCase):
         self.assertEqual(len(rules), 1)
         self.assertEqual(rules[0]["weekdays"], [0, 1, 2, 3, 4, 5, 6])
 
+    def test_same_subject_does_not_conflict_only_cross_subject(self):
+        # Two Chinese rules overlapping on Sunday -> NO conflict!
+        r1, _ = self.db.create_weekly_rule(
+            {"weekdays": [0], "subject_id": "chinese", "start_time": "08:00", "duration_min": 120, "note": "语文-突击"}
+        )
+        r2, _ = self.db.create_weekly_rule(
+            {"weekdays": [0], "subject_id": "chinese", "start_time": "09:00", "duration_min": 150}
+        )
+        self.assertEqual(r2["warnings"], [])
+        rules = self.db.get_weekly_rules()
+        self.assertTrue(all(not r["has_conflict"] for r in rules))
+
+        # 2027-01-10 is Sunday -> should have 2 Chinese courses and has_conflict=False
+        cal = self.db.get_calendar_range("2027-01-10", "2027-01-10")
+        self.assertEqual(len(cal["days"][0]["courses"]), 2)
+        self.assertFalse(cal["days"][0]["has_conflict"])
+
+        # Add a Math rule overlapping at 10:00 -> cross-subject DOES conflict!
+        r3, _ = self.db.create_weekly_rule(
+            {"weekdays": [0], "subject_id": "math", "start_time": "10:00", "duration_min": 120}
+        )
+        self.assertGreater(len(r3["warnings"]), 0)
+        cal2 = self.db.get_calendar_range("2027-01-10", "2027-01-10")
+        self.assertTrue(cal2["days"][0]["has_conflict"])
+
     def test_export_import_roundtrip(self):
         self.db.set_shift_override("2027-01-05", "rest", "调休")
         self.db.create_course_instance({"date": "2027-01-05", "subject_id": "chinese", "start_time": "09:00"})
